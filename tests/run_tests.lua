@@ -1,0 +1,733 @@
+-- luajit tests/run_tests.lua (from the hitchhiker/ directory)
+-- Runs Hitchhiker outside the game against a small fake of the WoW API. UI/*.lua is not loaded: it's owned by
+-- someone else and not under test here.
+
+local failures, count = 0, 0
+local function test(name, fn)
+    count = count + 1
+    local ok, err = pcall(fn)
+    if not ok then
+        failures = failures + 1
+        print("FAIL " .. name .. "\n  " .. tostring(err))
+    end
+end
+local function eq(got, want, what)
+    if got ~= want then
+        error((what or "value") .. ": got " .. tostring(got) .. ", want " .. tostring(want), 2)
+    end
+end
+
+---------------------------------------------------------------------------
+-- Fake client
+---------------------------------------------------------------------------
+
+local SECRET = setmetatable({}, { __tostring = function() return "<secret>" end })
+function issecretvalue(v) return v == SECRET end
+
+date = os.date -- the client has no `os`, but exposes `date` as a global
+
+-- A single fake clock every test advances by hand. GetServerTime() is the one source of truth Comm.lua,
+-- Ledger.lua and the Rides network harness below all read from.
+local clock = 1000
+function GetServerTime() return clock end
+
+-- C_Timer: a list of pending items, each either one-shot (fired once, removed) or a ticker (re-armed on fire).
+local timers = {}
+C_Timer = {
+    After = function(delay, fn)
+        timers[#timers + 1] = { at = clock + delay, fn = fn }
+    end,
+    NewTicker = function(interval, fn)
+        local t = { at = clock + interval, fn = fn, interval = interval }
+        timers[#timers + 1] = t
+        return { Cancel = function() t.cancelled = true end }
+    end,
+}
+
+-- Runs every timer due by `clock + seconds`, in order, re-arming tickers, then lands the clock exactly there.
+local function advance(seconds)
+    local target = clock + seconds
+    while true do
+        local soonest, idx
+        for i, t in ipairs(timers) do
+            if not t.cancelled and (not soonest or t.at < soonest.at) then
+                soonest, idx = t, i
+            end
+        end
+        if not soonest or soonest.at > target then
+            break
+        end
+        clock = soonest.at
+        if soonest.interval then
+            soonest.at = clock + soonest.interval
+        else
+            table.remove(timers, idx)
+        end
+        soonest.fn()
+    end
+    clock = target
+end
+
+-- Units: token -> { name, second, faction, level }. "player" is you; "NPC" is whoever the trade window is open
+-- with; "party1".."party4" are party members.
+local units
+local function resetUnits()
+    units = { player = { name = "Me", faction = "Alliance", level = 10 } }
+end
+resetUnits()
+function UnitExists(u) return units[u] ~= nil end
+function UnitName(u)
+    local unit = units[u]
+    return unit and unit.name, unit and unit.second
+end
+function UnitFactionGroup(u)
+    local unit = units[u]
+    return unit and unit.faction
+end
+function UnitLevel(u)
+    local unit = units[u]
+    return unit and unit.level or 0
+end
+UNKNOWNOBJECT = "Unknown"
+
+-- The ride channel.
+local channelIndexes = {} -- name -> index GetChannelName reports (0 = not joined / doesn't exist)
+function GetChannelName(name) return channelIndexes[name] or 0 end
+local joinedChannels = {}
+function JoinChannelByName(name) joinedChannels[#joinedChannels + 1] = name end
+NUM_CHAT_WINDOWS = 0 -- no chat frames in the fake client; Comm.lua's hideChannel loop does nothing
+
+-- Outgoing addon messages, captured instead of sent.
+local sentAddon = {}
+C_ChatInfo = {
+    RegisterAddonMessagePrefix = function() end,
+    SendAddonMessage = function(prefix, text, dist, target)
+        sentAddon[#sentAddon + 1] = { prefix = prefix, text = text, dist = dist, target = target }
+        return true
+    end,
+}
+
+-- CreateFrame: enough of a frame for Comm.lua and Trade.lua's top-level `CreateFrame("Frame")` + RegisterEvent +
+-- SetScript("OnEvent", ...), and for Trade.lua's bar (never built in these tests: TradeFrame stays nil).
+local function newFrame()
+    local f = { scripts = {} }
+    function f:RegisterEvent() end
+    function f:UnregisterEvent() end
+    function f:SetScript(script, fn) self.scripts[script] = fn end
+    return f
+end
+function CreateFrame(...) return newFrame() end
+UIParent = newFrame()
+TradeFrame = nil -- no trade window up by default; Trade.lua's showBar no-ops without one
+
+-- Trade: the gold on each side of an open trade, as Trade.lua would read it live.
+local tradeMoney = { given = 0, received = 0 }
+function GetPlayerTradeMoney() return tradeMoney.given end
+function GetTargetTradeMoney() return tradeMoney.received end
+function GetMoney() return 10000000 end
+ERR_TRADE_COMPLETE = "Trade complete."
+C_TradeInfo = { SetTradeMoney = function() end }
+function InitiateTrade() end
+
+-- Location.lua loads with only function definitions at the top level, so no C_Map stub is needed just to load
+-- it; HH.Request() calls HH.Here(), which needs GetBestMapForUnit to return (falsy: no map position known).
+function GetZoneText() return "" end
+function GetSubZoneText() return "" end
+C_Map = { GetBestMapForUnit = function() return nil end }
+
+function InCombatLockdown() return false end
+function wipe(t) for k in pairs(t) do t[k] = nil end return t end
+
+local ns = {}
+assert(loadfile("Hitchhiker/Core.lua"))("Hitchhiker", ns)
+assert(loadfile("Hitchhiker/Protocol.lua"))("Hitchhiker", ns)
+assert(loadfile("Hitchhiker/Rides.lua"))("Hitchhiker", ns)
+assert(loadfile("Hitchhiker/Location.lua"))("Hitchhiker", ns)
+assert(loadfile("Hitchhiker/Ledger.lua"))("Hitchhiker", ns)
+assert(loadfile("Hitchhiker/Comm.lua"))("Hitchhiker", ns)
+assert(loadfile("Hitchhiker/Trade.lua"))("Hitchhiker", ns)
+local HH, P, R = ns.HH, ns.Protocol, ns.Rides
+
+---------------------------------------------------------------------------
+-- Protocol
+---------------------------------------------------------------------------
+
+test("every message kind round-trips", function()
+    local cases = {
+        { kind = "R", id = "abc123", fare = 50000, faction = "H", level = 12,
+            from = { map = 1, x = 0.123, y = 0.456, text = "Here" },
+            to = { map = 2, x = 0.789, y = 0.012, text = "There" } },
+        { kind = "G", id = "abc123", reason = "expired" },
+        { kind = "O", id = "abc123", faction = "A", level = 5 },
+        { kind = "A", id = "abc123", fare = 20000 },
+        { kind = "D", id = "abc123" },
+        { kind = "S", id = "abc123", state = "arrived" },
+        { kind = "X", id = "abc123", reason = "rider" },
+    }
+    for _, m in ipairs(cases) do
+        local text = P.Encode(m)
+        assert(text, "encoded " .. m.kind)
+        local back = P.Decode(text)
+        assert(back, "decoded " .. m.kind)
+        eq(back.kind, m.kind, m.kind .. " kind")
+        eq(back.id, m.id, m.kind .. " id")
+        if m.kind == "R" then
+            eq(back.fare, m.fare, "fare")
+            eq(back.faction, m.faction, "faction")
+            eq(back.level, m.level, "level")
+            eq(back.from.map, m.from.map, "from.map")
+            eq(back.from.x, m.from.x, "from.x")
+            eq(back.from.y, m.from.y, "from.y")
+            eq(back.from.text, m.from.text, "from.text")
+            eq(back.to.map, m.to.map, "to.map")
+            eq(back.to.x, m.to.x, "to.x")
+            eq(back.to.y, m.to.y, "to.y")
+            eq(back.to.text, m.to.text, "to.text")
+        elseif m.kind == "G" or m.kind == "X" then
+            eq(back.reason, m.reason, "reason")
+        elseif m.kind == "O" then
+            eq(back.faction, m.faction, "faction")
+            eq(back.level, m.level, "level")
+        elseif m.kind == "A" then
+            eq(back.fare, m.fare, "fare")
+        elseif m.kind == "S" then
+            eq(back.state, m.state, "state")
+        end
+    end
+end)
+
+test("a field containing ~ or | cannot inject extra fields", function()
+    local text = P.Encode({ kind = "R", id = "evil1", fare = 100, faction = "A", level = 1,
+        from = { text = "a~2~G~taken~X" }, to = { text = "b|cff00ff00~R~x" } })
+    local m = assert(P.Decode(text))
+    eq(m.kind, "R", "stayed one R message")
+    assert(not m.from.text:find("~", 1, true), "from.text still has a separator")
+    assert(not m.from.text:find("|", 1, true), "from.text still has a colour escape")
+    assert(not m.to.text:find("~", 1, true), "to.text still has a separator")
+    assert(not m.to.text:find("|", 1, true), "to.text still has a colour escape")
+    eq(m.to.text ~= "", true, "to.text wasn't wiped out")
+end)
+
+test("oversized, malformed and wrong-version text decodes to nil", function()
+    eq(P.Decode(("1~R~id~"):rep(50)), nil, "over MAX_BYTES")
+    eq(P.Decode("not a protocol message at all"), nil, "malformed: no version field matches")
+    eq(P.Decode("2~R~abc~100~A~1~0~0~0~~0~0~0~To"), nil, "wrong version")
+    eq(P.Decode(nil), nil, "not a string")
+    eq(P.Decode(42), nil, "not a string")
+    eq(P.Decode("1~Z~abc"), nil, "unknown kind")
+end)
+
+test("coordinates round-trip to the thousandth", function()
+    local m = { kind = "R", id = "xy1", fare = 1, faction = "A", level = 1,
+        from = { map = 1, x = 0.1234, y = 0.1235, text = "" }, to = { map = 1, x = 0.9999, y = 0, text = "There" } }
+    local back = P.Decode(P.Encode(m))
+    eq(back.from.x, 0.123, "x truncates below half a thousandth")
+    eq(back.from.y, 0.124, "y rounds up at half a thousandth")
+    eq(back.to.x, 1, "x rounds up to 1")
+    eq(back.to.y, 0, "y stays 0")
+end)
+
+---------------------------------------------------------------------------
+-- Core
+---------------------------------------------------------------------------
+
+test("ParseMoney reads the typed shapes and rejects the rest", function()
+    eq(HH.ParseMoney("25"), 250000, "plain gold")
+    eq(HH.ParseMoney("25g"), 250000, "gold suffix")
+    eq(HH.ParseMoney("2.5"), 25000, "decimal gold")
+    eq(HH.ParseMoney("1g 20s"), 12000, "gold and silver")
+    eq(HH.ParseMoney("75s"), 7500, "silver only")
+    eq(HH.ParseMoney("0"), 0, "zero")
+    eq(HH.ParseMoney("abc"), nil, "not a number")
+    eq(HH.ParseMoney("1x"), nil, "unknown unit")
+    eq(HH.ParseMoney(tostring(HH.MAX_FARE / 10000 + 1) .. "g"), nil, "over the max")
+end)
+
+test("Money formats copper without zero parts", function()
+    eq(HH.Money(123456), "12g 34s 56c", "all three parts")
+    eq(HH.Money(0), "0g", "nothing")
+    eq(HH.Money(50), "50c", "copper only")
+end)
+
+test("Key folds every name shape into First-Surname", function()
+    eq(HH.Key("First Surname"), "First-Surname", "space-separated")
+    eq(HH.Key("First", "Surname"), "First-Surname", "name plus second return")
+    eq(HH.Key("First-Surname"), "First-Surname", "already linked")
+    eq(HH.Key(SECRET, "Surname"), nil, "a secret name")
+end)
+
+test("Clean strips | and ~ and cuts UTF-8 without splitting a character", function()
+    eq(HH.Clean("a|b~c"), "a b c", "pipe and tilde become spaces, runs collapse")
+    eq(HH.Clean("ab\228\184\150", 4), "ab", "a 3-byte UTF-8 character at the cut is dropped whole")
+    eq(#HH.Clean("ab\228\184\150", 4), 2, "never splits the character's bytes")
+end)
+
+---------------------------------------------------------------------------
+-- Rides: a tiny network of simulated players, through real Encode/Decode
+---------------------------------------------------------------------------
+
+local function mkClient(key)
+    return { key = key, st = R.New(key), events = {}, blocked = {} }
+end
+
+-- Delivers `out` (what a Rides.lua call returned) from `fromKey`'s client across `net`, decoding every message
+-- through the wire exactly as Comm.lua would, and recursively delivers whatever that provokes.
+local net
+local deliver
+local function deliverOne(fromKey, toKey, dist, msg, now)
+    local text = assert(P.Encode(msg), "message failed to encode")
+    local decoded = P.Decode(text)
+    if not decoded then
+        return
+    end
+    local c = net[toKey]
+    if not c then
+        return
+    end
+    local out, events = R.Receive(c.st, fromKey, dist, decoded, now, c.blocked)
+    for _, e in ipairs(events) do
+        c.events[#c.events + 1] = e
+    end
+    deliver(toKey, out, now)
+end
+deliver = function(fromKey, out, now)
+    for _, item in ipairs(out) do
+        if item.to == "CHANNEL" then
+            for key in pairs(net) do
+                if key ~= fromKey then
+                    deliverOne(fromKey, key, "CHANNEL", item.msg, now)
+                end
+            end
+        else
+            deliverOne(fromKey, item.to, "WHISPER", item.msg, now)
+        end
+    end
+end
+
+local function lastEvent(c, name)
+    for i = #c.events, 1, -1 do
+        if c.events[i][1] == name then
+            return c.events[i][2]
+        end
+    end
+end
+
+test("happy path (rider+driver), first offer wins, cancel, trade, done", function()
+    net = { ["Rider-A"] = mkClient("Rider-A"), ["Driver-B"] = mkClient("Driver-B"),
+        ["Driver-C"] = mkClient("Driver-C") }
+    local rider, driverB, driverC = net["Rider-A"], net["Driver-B"], net["Driver-C"]
+    local now = 2000
+
+    deliver("Rider-A", assert(R.Request(rider.st, { fare = 100000, from = { text = "A" }, to = { text = "B" },
+        faction = "A", level = 10 }, now)), now)
+    local id = next(driverB.st.open)
+    assert(id, "driver heard the request")
+    assert(next(driverC.st.open), "other driver heard it too")
+
+    -- Both drivers offer before either one hears the other is taken (concurrent, as on a real channel).
+    local outB = assert(R.Offer(driverB.st, id, { faction = "A", level = 12 }, now))
+    local outC = assert(R.Offer(driverC.st, id, { faction = "A", level = 9 }, now))
+
+    -- Driver B's offer is delivered first and wins; the rider assigns B and tells the channel it's taken.
+    deliver("Driver-B", outB, now)
+    eq(rider.st.ride.partner, "Driver-B", "rider assigned to the first offer")
+    eq(rider.st.ride.state, "assigned", "rider ride now assigned")
+    eq(driverC.st.open[id], nil, "driver C's open request was taken down by the channel G")
+
+    -- Driver C's offer, already made and now delivered, arrives too late: the rider declines it.
+    deliver("Driver-C", outC, now)
+    -- the rider's D reply reaches driver C and ends its ride as lost
+    eq(driverC.st.ride, nil, "driver C's ride was cleared by the rider's decline")
+    eq(lastEvent(driverC, "lost") ~= nil, true, "driver C got a lost event")
+
+    -- The ride runs to dropped off.
+    now = now + 10
+    deliver("Driver-B", assert(R.Advance(driverB.st, "arrived", now)), now)
+    now = now + 10
+    deliver("Driver-B", assert(R.Advance(driverB.st, "riding", now)), now)
+    now = now + 10
+    deliver("Driver-B", assert(R.Advance(driverB.st, "dropped", now)), now)
+    eq(rider.st.ride.state, "dropped", "rider followed to dropped")
+
+    -- Paid in full on both sides: the ride closes done for both.
+    now = now + 5
+    R.Paid(driverB.st, 100000, now)
+    eq(driverB.st.ride, nil, "driver's ride closed once paid")
+    R.Paid(rider.st, 100000, now)
+    eq(rider.st.ride, nil, "rider's ride closed once paid too")
+end)
+
+test("unanswered offer is lost after OFFER_WAIT", function()
+    net = { ["Rider-A"] = mkClient("Rider-A"), ["Driver-B"] = mkClient("Driver-B") }
+    local rider, driver = net["Rider-A"], net["Driver-B"]
+    local now = 3000
+    deliver("Rider-A", assert(R.Request(rider.st, { fare = 100000, from = { text = "A" }, to = { text = "B" },
+        faction = "A", level = 1 }, now)), now)
+    local id = next(driver.st.open)
+    -- the driver offers, but the offer is dropped in transit (simulating no reply ever arriving)
+    assert(R.Offer(driver.st, id, { faction = "A", level = 1 }, now))
+    eq(driver.st.ride.state, "offered", "driver waiting on an answer")
+
+    R.Tick(driver.st, now + R.OFFER_WAIT - 1)
+    eq(driver.st.ride ~= nil, true, "not yet given up")
+    local out, events = R.Tick(driver.st, now + R.OFFER_WAIT)
+    eq(driver.st.ride, nil, "gave up on the unanswered offer")
+    eq(events[1][1], "lost", "lost event fired")
+    eq(#out, 0, "nothing to send on giving up")
+end)
+
+test("a request rebroadcasts at REBROADCAST and expires at SEARCH_FOR with a channel G", function()
+    net = { ["Rider-A"] = mkClient("Rider-A") }
+    local rider = net["Rider-A"]
+    local now = 4000
+    deliver("Rider-A", assert(R.Request(rider.st, { fare = 1, from = { text = "A" }, to = { text = "B" },
+        faction = "A", level = 1 }, now)), now)
+    local id = rider.st.ride.id
+
+    local out = select(1, R.Tick(rider.st, now + R.REBROADCAST))
+    eq(#out, 1, "rebroadcast one message")
+    eq(out[1].to, "CHANNEL", "rebroadcast on the channel")
+    eq(out[1].msg.kind, "R", "rebroadcast is a request")
+    eq(rider.st.ride.state, "searching", "still searching after a rebroadcast")
+
+    out = select(1, R.Tick(rider.st, now + R.SEARCH_FOR))
+    eq(#out, 1, "one message on expiry")
+    eq(out[1].msg.kind, "G", "a gone message")
+    eq(out[1].msg.id, id, "for the right ride")
+    eq(out[1].msg.reason, "expired", "expired reason")
+    eq(rider.st.ride, nil, "rider's ride ended")
+end)
+
+test("rider cancel while searching sends a channel G and drivers drop the open request", function()
+    net = { ["Rider-A"] = mkClient("Rider-A"), ["Driver-B"] = mkClient("Driver-B") }
+    local rider, driver = net["Rider-A"], net["Driver-B"]
+    local now = 5000
+    deliver("Rider-A", assert(R.Request(rider.st, { fare = 1, from = { text = "A" }, to = { text = "B" },
+        faction = "A", level = 1 }, now)), now)
+    local id = next(driver.st.open)
+    assert(id, "driver saw the request")
+
+    deliver("Rider-A", assert(R.Cancel(rider.st, now)), now)
+    eq(driver.st.open[id], nil, "driver dropped the open request")
+    eq(lastEvent(driver, "requestGone") ~= nil, true, "driver got a requestGone event")
+    eq(rider.st.ride, nil, "rider's own ride ended")
+end)
+
+test("cancel mid-ride notifies the partner, whose ride ends cancelled", function()
+    net = { ["Rider-A"] = mkClient("Rider-A"), ["Driver-B"] = mkClient("Driver-B") }
+    local rider, driver = net["Rider-A"], net["Driver-B"]
+    local now = 6000
+    deliver("Rider-A", assert(R.Request(rider.st, { fare = 1, from = { text = "A" }, to = { text = "B" },
+        faction = "A", level = 1 }, now)), now)
+    local id = next(driver.st.open)
+    deliver("Driver-B", assert(R.Offer(driver.st, id, { faction = "A", level = 1 }, now)), now)
+    eq(driver.st.ride.state, "assigned", "driver assigned")
+
+    deliver("Driver-B", assert(R.Cancel(driver.st, now)), now)
+    eq(driver.st.ride, nil, "driver's own ride ended")
+    local ended = lastEvent(rider, "cancelled")
+    assert(ended, "rider got a cancelled event")
+    eq(rider.st.ride, nil, "rider's ride ended too")
+end)
+
+test("a driver's busy X returns the rider to searching and rebroadcasts", function()
+    net = { ["Rider-A"] = mkClient("Rider-A"), ["Driver-B"] = mkClient("Driver-B") }
+    local rider, driver = net["Rider-A"], net["Driver-B"]
+    local now = 7000
+    deliver("Rider-A", assert(R.Request(rider.st, { fare = 1, from = { text = "A" }, to = { text = "B" },
+        faction = "A", level = 1 }, now)), now)
+    local id = next(driver.st.open)
+    deliver("Driver-B", assert(R.Offer(driver.st, id, { faction = "A", level = 1 }, now)), now)
+    eq(rider.st.ride.state, "assigned", "rider assigned to the driver")
+
+    -- The driver's copy of that ride is gone (e.g. it cancelled first); the rider's A now lands on nothing,
+    -- so the driver side answers "busy" automatically (handlers.A's fallback).
+    driver.st.ride = nil
+    local out, events = R.Receive(driver.st, "Rider-A", "WHISPER", { kind = "A", id = id, fare = 1 }, now, {})
+    eq(#events, 0, "no event on the driver's side for an unmatched assign")
+    deliver("Driver-B", out, now)
+
+    eq(rider.st.ride.state, "searching", "rider back to searching")
+    eq(rider.st.ride.partner, nil, "no partner any more")
+end)
+
+test("messages on the wrong dist are ignored", function()
+    local st = R.New("Driver-B")
+    -- an offer ("O") only ever travels by whisper; arriving on the channel is ignored
+    local out, events = R.Receive(st, "Rider-A", "CHANNEL", { kind = "O", id = "x1", faction = "A", level = 1 },
+        8000, {})
+    eq(#out, 0, "nothing sent")
+    eq(#events, 0, "nothing happened")
+end)
+
+test("S and X from someone other than your partner are ignored", function()
+    local st = R.New("Rider-A")
+    st.ride = { role = "rider", id = "ride1", partner = "Driver-B", state = "assigned", fare = 100, paid = 0 }
+    local _, events = R.Receive(st, "Imposter-Z", "WHISPER", { kind = "S", id = "ride1", state = "arrived" },
+        9000, {})
+    eq(#events, 0, "state message from a non-partner ignored")
+    eq(st.ride.state, "assigned", "ride state unchanged")
+
+    _, events = R.Receive(st, "Imposter-Z", "WHISPER", { kind = "X", id = "ride1", reason = "driver" }, 9000, {})
+    eq(#events, 0, "cancel from a non-partner ignored")
+    eq(st.ride ~= nil, true, "ride survives")
+end)
+
+test("a backward state is ignored", function()
+    local st = R.New("Rider-A")
+    st.ride = { role = "rider", id = "ride1", partner = "Driver-B", state = "riding", fare = 100, paid = 0 }
+    local _, events = R.Receive(st, "Driver-B", "WHISPER", { kind = "S", id = "ride1", state = "arrived" },
+        9100, {})
+    eq(#events, 0, "earlier state ignored")
+    eq(st.ride.state, "riding", "ride stays at the further-along state")
+end)
+
+test("a gone message from someone other than the requester is ignored", function()
+    local st = R.New("Driver-B")
+    st.open.r1 = { id = "r1", sender = "Rider-A", fare = 1, faction = "A", level = 1, seen = 1, heard = 1 }
+    local _, events = R.Receive(st, "Imposter-Z", "CHANNEL", { kind = "G", id = "r1", reason = "cancelled" },
+        9200, {})
+    eq(#events, 0, "ignored")
+    eq(st.open.r1 ~= nil, true, "request still open")
+end)
+
+test("a request id reused by another sender is ignored", function()
+    local st = R.New("Driver-B")
+    R.Receive(st, "Rider-A", "CHANNEL",
+        { kind = "R", id = "r1", fare = 100, faction = "A", level = 1, from = { text = "A" }, to = { text = "B" } },
+        9300, {})
+    eq(st.open.r1.sender, "Rider-A", "first request accepted")
+    local _, events = R.Receive(st, "Imposter-Z", "CHANNEL",
+        { kind = "R", id = "r1", fare = 999, faction = "A", level = 1, from = { text = "C" }, to = { text = "D" } },
+        9300, {})
+    eq(#events, 0, "the reuse produced no event")
+    eq(st.open.r1.sender, "Rider-A", "original request untouched")
+    eq(st.open.r1.fare, 100, "original fare untouched")
+end)
+
+test("a blocked sender's messages are ignored entirely", function()
+    local st = R.New("Driver-B")
+    local blocked = { ["Rider-A"] = true }
+    local out, events = R.Receive(st, "Rider-A", "CHANNEL",
+        { kind = "R", id = "r1", fare = 100, faction = "A", level = 1, from = { text = "A" }, to = { text = "B" } },
+        9400, blocked)
+    eq(#out, 0, "nothing sent")
+    eq(#events, 0, "nothing happened")
+    eq(st.open.r1, nil, "never recorded")
+end)
+
+test("a sender's messages beyond RATE_MAX in RATE_WINDOW are dropped", function()
+    local st = R.New("Driver-B")
+    local now = 9500
+    local allowed = 0
+    for i = 1, R.RATE_MAX + 3 do
+        if R.Allow(st, "Spammer-X", now) then
+            allowed = allowed + 1
+        end
+    end
+    eq(allowed, R.RATE_MAX, "only RATE_MAX messages let through in the window")
+    -- outside the window, the count resets
+    eq(R.Allow(st, "Spammer-X", now + R.RATE_WINDOW), true, "a new window allows again")
+end)
+
+test("Visible filters by faction, minFare and the blocklist", function()
+    local req = { sender = "Rider-A", faction = "A", fare = 50000 }
+    eq(R.Visible(req, { otherFaction = false, minFare = 0 }, "A", nil), true, "same faction, no minimum")
+    eq(R.Visible(req, { otherFaction = false, minFare = 0 }, "H", nil), false, "other faction, filtered out")
+    eq(R.Visible(req, { otherFaction = true, minFare = 0 }, "H", nil), true, "other faction allowed when opted in")
+    eq(R.Visible(req, { otherFaction = false, minFare = 60000 }, "A", nil), false, "below the minimum fare")
+    eq(R.Visible(req, { otherFaction = false, minFare = 50000 }, "A", nil), true, "exactly the minimum fare")
+    eq(R.Visible(req, { otherFaction = false, minFare = 0 }, "A", { ["Rider-A"] = true }), false, "blocked sender")
+end)
+
+test("Finish is refused before riding", function()
+    local st = R.New("Rider-A")
+    st.ride = { role = "rider", id = "r1", partner = "Driver-B", state = "assigned", fare = 100, paid = 0 }
+    local out, reason = R.Finish(st, 9600)
+    eq(out, nil, "refused")
+    assert(reason, "a reason was given")
+    eq(st.ride ~= nil, true, "ride still open")
+
+    st.ride.state = "arrived"
+    out = select(1, R.Finish(st, 9600))
+    eq(out, nil, "still refused before riding")
+
+    st.ride.state = "riding"
+    local events = select(2, R.Finish(st, 9600))
+    eq(st.ride, nil, "finished once riding or past it")
+    eq(events[1][1], "ended", "ended event fired")
+end)
+
+test("a tip over the fare counts and settles the ride once dropped", function()
+    local st = R.New("Driver-B")
+    st.ride = { role = "driver", id = "r1", partner = "Rider-A", state = "dropped", fare = 100000, paid = 0 }
+    local _, events = R.Paid(st, 120000, 9700)
+    eq(st.ride, nil, "a tip over the fare still settles the ride")
+    eq(events[1][1], "paid", "paid event fired")
+    eq(events[2][1], "ended", "and it closed right after")
+end)
+
+---------------------------------------------------------------------------
+-- Ledger
+---------------------------------------------------------------------------
+
+local function freshDB()
+    HitchhikerDB = nil
+    HH.InitDB()
+end
+
+test("Record caps history at HH.HISTORY and counts rides only for done rides", function()
+    freshDB()
+    for i = 1, HH.HISTORY + 5 do
+        HH.Record({ id = "r" .. i, partner = "Partner-" .. i, state = "done", ended = i })
+    end
+    eq(#HH.db.history, HH.HISTORY, "capped at HH.HISTORY")
+    eq(HH.db.history[1].id, "r6", "the oldest 5 were dropped")
+    eq(HH.db.people["Partner-6"].rides, 1, "a done ride counts")
+
+    HH.Record({ id = "cancelled1", partner = "Partner-cancel", state = "cancelled", ended = 9999 })
+    eq(HH.db.people["Partner-cancel"], nil, "a cancelled ride doesn't create a person record")
+end)
+
+test("Rate replaces earlier stars and keeps the average right", function()
+    freshDB()
+    local ride1 = { partner = "Partner-X", state = "done" }
+    local ride2 = { partner = "Partner-X", state = "done" }
+    HH.Rate(ride1, 5)
+    HH.Rate(ride2, 3)
+    eq(HH.Reputation("Partner-X"), "0 rides, 4.0 stars", "average of 5 and 3")
+
+    HH.Rate(ride1, 2) -- re-rating ride1 replaces its 5, not adds another rating
+    eq(HH.Reputation("Partner-X"), "0 rides, 2.5 stars", "average of 2 and 3")
+end)
+
+test("Report blocks the partner", function()
+    freshDB()
+    local ride = { partner = "Partner-Bad", state = "cancelled" }
+    eq(HH.IsBlocked("Partner-Bad"), false, "not blocked yet")
+    HH.Report(ride, "rider", "did not show")
+    eq(HH.IsBlocked("Partner-Bad"), true, "blocked after a report")
+    eq(HH.db.people["Partner-Bad"].reports, 1, "report counted")
+end)
+
+test("Reputation is nil for a stranger", function()
+    freshDB()
+    eq(HH.Reputation("Never-Met"), nil, "no history at all")
+end)
+
+---------------------------------------------------------------------------
+-- Comm
+---------------------------------------------------------------------------
+
+test("PLAYER_LOGIN then advancing past the join delay joins HitchhikerRides", function()
+    freshDB()
+    assert(loadfile("Hitchhiker/Comm.lua"))("Hitchhiker", ns) -- fresh channel/queue state
+    clock, timers, sentAddon, channelIndexes = 20000, {}, {}, { HitchhikerRides = 7 }
+    HH.CommHandlers.PLAYER_LOGIN()
+    eq(HH.Connected(), false, "not yet connected right after login")
+    advance(8) -- JOIN_DELAY
+    eq(HH.ChannelName(), "HitchhikerRides", "started joining the first channel")
+    advance(3) -- JOIN_CHECK
+    eq(HH.Connected(), true, "connected once the join check succeeds")
+    eq(HH.ChannelName(), "HitchhikerRides", "stayed on the first channel")
+end)
+
+test("a first channel name reporting 0 falls back to HitchhikerRides2", function()
+    freshDB()
+    assert(loadfile("Hitchhiker/Comm.lua"))("Hitchhiker", ns)
+    clock, timers, sentAddon = 21000, {}, {}
+    channelIndexes = { HitchhikerRides = 0, HitchhikerRides2 = 11 }
+    HH.CommHandlers.PLAYER_LOGIN()
+    advance(8)
+    advance(3) -- first join check fails (index 0), retries with the next name
+    eq(HH.ChannelName(), "HitchhikerRides2", "fell back to the second name")
+    advance(3)
+    eq(HH.Connected(), true, "connected on the fallback")
+end)
+
+test("CHAT_MSG_ADDON with a request on CHANNEL lands in HH.OpenRequests()", function()
+    freshDB()
+    assert(loadfile("Hitchhiker/Comm.lua"))("Hitchhiker", ns)
+    clock, timers, sentAddon = 22000, {}, {}
+    channelIndexes = { HitchhikerRides = 3 }
+    HH.CommHandlers.PLAYER_LOGIN()
+    advance(11)
+    assert(HH.Connected(), "connected for this test")
+
+    local text = assert(P.Encode({ kind = "R", id = "wire1", fare = 50000, faction = "A", level = 20,
+        from = { text = "Somewhere" }, to = { text = "Elsewhere" } }))
+    HH.CommHandlers.CHAT_MSG_ADDON(P.PREFIX, text, "CHANNEL", "Other-Player")
+    local open = HH.OpenRequests()
+    eq(#open, 1, "one open request")
+    eq(open[1].id, "wire1", "the request we sent in")
+    eq(open[1].sender, "Other-Player", "keyed by the sender")
+end)
+
+test("HH.Request sends a CHANNEL addon message with the channel index as the target", function()
+    freshDB()
+    assert(loadfile("Hitchhiker/Comm.lua"))("Hitchhiker", ns)
+    clock, timers, sentAddon = 23000, {}, {}
+    channelIndexes = { HitchhikerRides = 9 }
+    HH.CommHandlers.PLAYER_LOGIN()
+    advance(11)
+    assert(HH.Connected(), "connected for this test")
+
+    local ok = HH.Request(50000, { text = "Destination" })
+    eq(ok, true, "request accepted")
+    eq(#sentAddon, 1, "one addon message sent")
+    eq(sentAddon[1].dist, "CHANNEL", "sent on the channel")
+    eq(sentAddon[1].target, "9", "target is the channel index, as a string")
+    eq(sentAddon[1].prefix, P.PREFIX, "right prefix")
+end)
+
+---------------------------------------------------------------------------
+-- Trade
+---------------------------------------------------------------------------
+
+test("a completed trade with the ride partner calls Paid with the gold that changed hands", function()
+    freshDB()
+    HH.state = R.New("Rider-A")
+    HH.state.ride = { role = "rider", id = "t1", partner = "Driver-B", state = "dropped", fare = 100000, paid = 0 }
+    units.NPC = { name = "Driver", second = "B" } -- HH.Key("Driver", "B") == "Driver-B", matching the partner
+
+    local paidCalls = {}
+    local realPaid = HH.Paid
+    HH.Paid = function(copper) paidCalls[#paidCalls + 1] = copper; return realPaid(copper) end
+
+    HH.TradeHandlers.TRADE_SHOW()
+    tradeMoney.given, tradeMoney.received = 100000, 0
+    HH.TradeHandlers.TRADE_MONEY_CHANGED()
+    HH.TradeHandlers.UI_INFO_MESSAGE(nil, ERR_TRADE_COMPLETE)
+
+    eq(#paidCalls, 1, "Paid was called once")
+    eq(paidCalls[1], 100000, "with what the rider gave (read while the trade window was open)")
+    eq(HH.state.ride, nil, "the ride settled once paid in full")
+
+    HH.Paid = realPaid
+    units.NPC = nil
+end)
+
+test("a trade with someone else never calls Paid", function()
+    freshDB()
+    HH.state = R.New("Rider-A")
+    HH.state.ride = { role = "rider", id = "t2", partner = "Driver-B", state = "dropped", fare = 100000, paid = 0 }
+    units.NPC = { name = "Stranger", second = "Z" }
+
+    local paidCalls = {}
+    local realPaid = HH.Paid
+    HH.Paid = function(copper) paidCalls[#paidCalls + 1] = copper; return realPaid(copper) end
+
+    HH.TradeHandlers.TRADE_SHOW()
+    tradeMoney.given, tradeMoney.received = 100000, 0
+    HH.TradeHandlers.TRADE_MONEY_CHANGED()
+    HH.TradeHandlers.UI_INFO_MESSAGE(nil, ERR_TRADE_COMPLETE)
+
+    eq(#paidCalls, 0, "Paid was never called")
+    eq(HH.state.ride ~= nil, true, "the ride is untouched")
+
+    HH.Paid = realPaid
+    units.NPC = nil
+end)
+
+print(("%d tests, %d failed"):format(count, failures))
+os.exit(failures == 0 and 0 or 1)

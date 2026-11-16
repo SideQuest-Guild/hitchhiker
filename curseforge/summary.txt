@@ -1,0 +1,1 @@
+Ask for a ride or drive one: riders ask, drivers get a popup, and the rider pays the driver directly by trade, with an optional tip.

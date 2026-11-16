@@ -1,0 +1,240 @@
+-- Hitchhiker/Core.lua
+-- Shared helpers and the saved data. No frames are drawn here, so tests/run_tests.lua loads it outside the game.
+--
+-- Names: Forever has no realms. A character is "First Surname", and the game's whisper, invite and trade calls
+-- take the link form "First-Surname" (CHARACTERNAME_LINK_SEPARATOR). HH.Key folds every shape the client hands
+-- back into that one form, which is what the addon stores, compares and sends to.
+
+local _, ns = ...
+
+local HH = {}
+ns.HH = HH
+
+HH.MAX_TEXT = 40 -- longest place name a message carries
+HH.MAX_FARE = 100000 * 10000 -- 100,000 gold, in copper
+HH.HISTORY = 200 -- rides kept in the history
+
+--- `v`, or nil when the client hands back a secret value.
+function HH.Readable(v)
+    if issecretvalue and issecretvalue(v) then
+        return nil
+    end
+    return v
+end
+local readable = HH.Readable
+
+--- Text from another player, made safe to show and to send: no "|" (it starts the client's colour, texture and
+-- link escapes), no "~" (the message field separator), no control characters, trimmed and cut to `max` bytes
+-- without splitting a UTF-8 character.
+function HH.Clean(text, max)
+    text = tostring(readable(text) or "")
+    text = text:gsub("[|~%c]", " "):gsub("%s+", " "):gsub("^ ", ""):gsub(" $", "")
+    max = max or HH.MAX_TEXT
+    if #text > max then
+        local cut = max
+        -- back up past UTF-8 continuation bytes (10xxxxxx) so the cut lands on a character boundary
+        while cut > 0 and text:byte(cut + 1) and text:byte(cut + 1) >= 0x80 and text:byte(cut + 1) < 0xC0 do
+            cut = cut - 1
+        end
+        text = text:sub(1, cut)
+    end
+    return text
+end
+
+--- The one key a character is stored, compared and messaged under: "First-Surname". `second` is UnitName's
+-- surname return when there is one. Nil for a secret or empty name.
+function HH.Key(name, second)
+    name, second = readable(name), readable(second)
+    if type(name) ~= "string" or name == "" then
+        return nil
+    end
+    if type(second) == "string" and second ~= "" and not name:find("[ %-]") then
+        return name .. "-" .. (second:match("^([^-]+)") or second):gsub("%s", "")
+    end
+    local full = name
+    if full:find(" ", 1, true) then
+        if C_NameUtil and C_NameUtil.ReplaceSurnameSeparatorWithLinkSeparator then
+            local ok, linked = pcall(C_NameUtil.ReplaceSurnameSeparatorWithLinkSeparator, full)
+            linked = ok and readable(linked)
+            if type(linked) == "string" and linked ~= "" then
+                full = linked
+            end
+        end
+        full = full:gsub(" ", "-", 1)
+    end
+    local first, last = full:match("^([^-]+)-([^-]+)")
+    if first then
+        return first .. "-" .. last
+    end
+    return full
+end
+
+--- How a key reads on screen: "First-Surname" -> "First Surname".
+function HH.Display(key)
+    if type(key) ~= "string" then
+        return "?"
+    end
+    local first, last = key:match("^(.-)%-(.+)$")
+    if first then
+        return first .. " " .. last
+    end
+    return key
+end
+
+--- The key of a unit ("player", "party1"), or nil while its name is secret or unknown.
+function HH.UnitKey(unit)
+    local name, second = UnitName(unit)
+    name = readable(name)
+    if not name or name == "" or name == UNKNOWNOBJECT then
+        return nil
+    end
+    return HH.Key(name, second)
+end
+
+--- The party unit token ("party1"...) of `key`, or nil when they aren't in your party.
+function HH.PartyUnit(key)
+    if not key then
+        return nil
+    end
+    for i = 1, 4 do
+        local unit = "party" .. i
+        if UnitExists(unit) and HH.UnitKey(unit) == key then
+            return unit
+        end
+    end
+    return nil
+end
+
+--- "A" (Alliance), "H" (Horde) or "N" (anything else) for the player.
+function HH.Faction()
+    local faction = readable(UnitFactionGroup("player"))
+    if faction == "Alliance" then
+        return "A"
+    elseif faction == "Horde" then
+        return "H"
+    end
+    return "N"
+end
+
+--- Copper as "12g 50s 3c", leaving out zero parts ("0g" for nothing).
+function HH.Money(copper)
+    copper = math.floor(tonumber(copper) or 0)
+    local g, s, c = math.floor(copper / 10000), math.floor(copper / 100) % 100, copper % 100
+    local parts = {}
+    if g > 0 then
+        parts[#parts + 1] = g .. "g"
+    end
+    if s > 0 then
+        parts[#parts + 1] = s .. "s"
+    end
+    if c > 0 then
+        parts[#parts + 1] = c .. "c"
+    end
+    return #parts > 0 and table.concat(parts, " ") or "0g"
+end
+
+--- Typed money to copper: "25" or "25g" (gold), "2.5" (2g 50s), "1g 20s", "75s", "0". Nil when it isn't money
+-- or is over HH.MAX_FARE.
+function HH.ParseMoney(text)
+    text = tostring(text or ""):lower():gsub("%s+", "")
+    if text == "" then
+        return nil
+    end
+    local copper
+    local plain = text:match("^(%d+%.?%d*)$") or text:match("^(%d*%.%d+)$")
+    if plain then
+        copper = math.floor(tonumber(plain) * 10000 + 0.5)
+    else
+        local rest, total = text, 0
+        for amount, unit in text:gmatch("(%d+)([gsc])") do
+            total = total + tonumber(amount) * ({ g = 10000, s = 100, c = 1 })[unit]
+        end
+        rest = rest:gsub("%d+[gsc]", "")
+        if rest ~= "" then
+            return nil
+        end
+        copper = total
+    end
+    if copper > HH.MAX_FARE then
+        return nil
+    end
+    return copper
+end
+
+--- Seconds as "42s", "3m" or "2h".
+function HH.Ago(seconds)
+    seconds = math.max(0, math.floor(seconds or 0))
+    if seconds < 60 then
+        return seconds .. "s"
+    elseif seconds < 3600 then
+        return math.floor(seconds / 60) .. "m"
+    elseif seconds < 86400 then
+        return math.floor(seconds / 3600) .. "h"
+    end
+    return math.floor(seconds / 86400) .. "d"
+end
+
+--- A short random ride ID (letters and digits).
+function HH.NewID()
+    local chars, out = "abcdefghijkmnopqrstuvwxyz23456789", {}
+    for i = 1, 8 do
+        local n = math.random(#chars)
+        out[i] = chars:sub(n, n)
+    end
+    return table.concat(out)
+end
+
+---------------------------------------------------------------------------
+-- Saved data
+---------------------------------------------------------------------------
+
+HH.DEFAULTS = {
+    driving = false, -- show ride requests (Drive tab)
+    sound = true, -- play a sound and flash the taskbar for a new request
+    otherFaction = false, -- also show requests from the other faction
+    minFare = 0, -- copper: hide requests that pay less
+    cardPoint = nil, -- where the ride card was dragged to
+    windowPoint = nil,
+}
+
+--- Fills HitchhikerDB with what's missing. Account-wide: settings, the blocklist, your ratings of other players
+-- and your ride history are shared by your characters.
+function HH.InitDB()
+    HitchhikerDB = type(HitchhikerDB) == "table" and HitchhikerDB or {}
+    local db = HitchhikerDB
+    db.settings = type(db.settings) == "table" and db.settings or {}
+    for k, v in pairs(HH.DEFAULTS) do
+        if db.settings[k] == nil then
+            db.settings[k] = v
+        end
+    end
+    db.blocked = type(db.blocked) == "table" and db.blocked or {} -- key -> { at = time, reason = text }
+    db.people = type(db.people) == "table" and db.people or {} -- key -> { rides, stars, rated, reports }
+    db.history = type(db.history) == "table" and db.history or {} -- newest last
+    HH.db = db
+    return db
+end
+
+---------------------------------------------------------------------------
+-- Events between the addon's files: HH.On("RideChanged", fn), HH.Fire("RideChanged", ride)
+---------------------------------------------------------------------------
+
+local listeners = {}
+
+function HH.On(name, fn)
+    listeners[name] = listeners[name] or {}
+    table.insert(listeners[name], fn)
+end
+
+function HH.Fire(name, ...)
+    for _, fn in ipairs(listeners[name] or {}) do
+        local ok, err = pcall(fn, ...)
+        if not ok and geterrorhandler then
+            geterrorhandler()(err)
+        end
+    end
+end
+
+function HH.Print(text)
+    print("|cff33ccffHitchhiker|r: " .. text)
+end

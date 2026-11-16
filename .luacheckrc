@@ -1,0 +1,37 @@
+std = "lua51"
+max_line_length = 120
+unused_args = false -- WoW handler signatures are fixed
+
+globals = {
+    "HitchhikerDB", "SLASH_HITCHHIKER1", "SLASH_HITCHHIKER2", "Hitchhiker_OnAddonCompartmentClick",
+}
+
+-- The WoW client API the addon reads.
+local client = {
+    "issecretvalue", "CreateFrame", "UnitExists", "UnitFactionGroup", "UnitLevel", "UnitName", "GetServerTime",
+    "GetSubZoneText", "GetZoneText", "GetChannelName", "JoinChannelByName", "GetMoney", "GetPlayerTradeMoney",
+    "GetTargetTradeMoney", "InCombatLockdown", "InitiateTrade", "FlashClientIcon", "PlaySound",
+    "PanelTemplates_SetNumTabs", "PanelTemplates_SetTab", "PanelTemplates_TabResize", "StaticPopup_Hide",
+    "StaticPopup_Show", "C_ChatInfo", "C_Timer", "C_Map", "C_TradeInfo", "C_PartyInfo", "ChatFrameUtil",
+    "UiMapPoint", "C_NameUtil", "Enum", "TradeFrame", "UIParent", "NUM_CHAT_WINDOWS", "UNKNOWNOBJECT",
+    "ERR_TRADE_COMPLETE", "SOUNDKIT", "ACCEPT", "DECLINE", "date", "wipe", "geterrorhandler", "C_SuperTrack",
+    "YES", "NO", "CLOSE", "UIErrorsFrame", "GameTooltip",
+}
+
+read_globals = {
+    SlashCmdList = { fields = { HITCHHIKER = { read_only = false } } },
+    StaticPopupDialogs = { read_only = false, other_fields = true },
+    UISpecialFrames = { read_only = false, other_fields = true },
+    _G = { other_fields = true, read_only = false },
+}
+for _, name in ipairs(client) do
+    table.insert(read_globals, name)
+end
+
+-- The WoW client has no `os` or `io`.
+files["Hitchhiker/"] = { not_globals = { "os", "io" } }
+-- The tests define the fake client.
+files["tests/"] = { globals = client }
+files["tests/"].globals[#client + 1] = "SlashCmdList"
+files["tests/"].globals[#client + 2] = "StaticPopupDialogs"
+files["tests/"].globals[#client + 3] = "UISpecialFrames"

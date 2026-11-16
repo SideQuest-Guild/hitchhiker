@@ -1,0 +1,23 @@
+## Interface: 16001
+## Title: Hitchhiker
+## Notes: Ask for a ride, or drive: riders ask, nearby drivers get a popup, and the rider pays the driver by trade.
+## Author: SideQuest
+## Version: @project-version@
+## IconTexture: Interface\Icons\Ability_Mount_RidingHorse
+## AddonCompartmentFunc: Hitchhiker_OnAddonCompartmentClick
+## SavedVariables: HitchhikerDB
+## X-License: MIT
+## X-Website: https://github.com/SideQuest-Guild/hitchhiker
+
+Core.lua
+Protocol.lua
+Rides.lua
+Location.lua
+Ledger.lua
+Comm.lua
+Trade.lua
+UI\Widgets.lua
+UI\Popup.lua
+UI\Card.lua
+UI\Rate.lua
+UI\Window.lua
