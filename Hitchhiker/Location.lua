@@ -13,11 +13,18 @@ local function mapName(map)
 end
 HH.MapName = mapName
 
+-- A map position: a Vector2D (GetPlayerMapPosition) or, on Forever, a plain { x, y } table (the user waypoint's
+-- position has no GetXY).
 local function xy(pos)
-    if not pos then
+    if type(pos) ~= "table" then
         return nil
     end
-    local x, y = pos:GetXY()
+    local x, y
+    if type(pos.GetXY) == "function" then
+        x, y = pos:GetXY()
+    else
+        x, y = pos.x, pos.y
+    end
     x, y = readable(x), readable(y)
     if type(x) ~= "number" or type(y) ~= "number" or (x == 0 and y == 0) then
         return nil

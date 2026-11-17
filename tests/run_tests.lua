@@ -616,6 +616,33 @@ test("Reputation is nil for a stranger", function()
 end)
 
 ---------------------------------------------------------------------------
+-- Location
+---------------------------------------------------------------------------
+
+test("the map pin reads both a plain { x, y } position (Forever) and a vector's GetXY", function()
+    -- The pin under a fake C_Map; the real stub comes back even if reading the pin throws.
+    local function pinAt(position)
+        local saved = C_Map
+        C_Map = {
+            GetUserWaypoint = function() return { uiMapID = 85, position = position } end,
+            GetMapInfo = function() return { name = "Orgrimmar" } end,
+        }
+        local ok, pin = pcall(HH.Pin)
+        C_Map = saved
+        assert(ok, pin)
+        return pin
+    end
+
+    local pin = assert(pinAt({ x = 0.4406, y = 0.6608 }), "plain position gave no pin") -- Forever's shape
+    eq(pin.map, 85, "map")
+    eq(pin.x, 0.4406, "x")
+    eq(pin.text, "Orgrimmar (44, 66)", "text")
+
+    pin = pinAt({ GetXY = function() return 0.25, 0.5 end })
+    eq(pin and pin.y, 0.5, "vector position")
+end)
+
+---------------------------------------------------------------------------
 -- Comm
 ---------------------------------------------------------------------------
 
