@@ -129,11 +129,30 @@ ERR_TRADE_COMPLETE = "Trade complete."
 C_TradeInfo = { SetTradeMoney = function() end }
 function InitiateTrade() end
 
--- Location.lua loads with only function definitions at the top level, so no C_Map stub is needed just to load
--- it; HH.Request() calls HH.Here(), which needs GetBestMapForUnit to return (falsy: no map position known).
+-- A small world: uiMapID -> its continent, where its corner sits in world yards, and its size. HH.Here() reads
+-- `playerAt` ({ map, x, y }, or nil for no position known).
+local WORLD = {
+    [1429] = { continent = 0, x = 0, y = 0, w = 3000, h = 2000, name = "Elwynn Forest" },
+    [1453] = { continent = 0, x = -2000, y = 0, w = 1500, h = 1000, name = "Stormwind City" },
+    [1411] = { continent = 1, x = 0, y = 0, w = 4000, h = 4000, name = "Durotar" },
+}
+local playerAt
 function GetZoneText() return "" end
 function GetSubZoneText() return "" end
-C_Map = { GetBestMapForUnit = function() return nil end }
+function CreateVector2D(x, y) return { x = x, y = y } end
+function GetTime() return clock end
+C_Map = {
+    GetBestMapForUnit = function() return playerAt and playerAt.map end,
+    GetPlayerMapPosition = function() return playerAt and { x = playerAt.x, y = playerAt.y } end,
+    GetMapInfo = function(map) return WORLD[map] and { name = WORLD[map].name } end,
+    GetWorldPosFromMapPos = function(map, v)
+        local m = WORLD[map]
+        if not m then
+            return nil
+        end
+        return m.continent, { x = m.x + v.x * m.w, y = m.y + v.y * m.h }
+    end,
+}
 
 function InCombatLockdown() return false end
 function wipe(t) for k in pairs(t) do t[k] = nil end return t end
@@ -143,6 +162,7 @@ assert(loadfile("Hitchhiker/Core.lua"))("Hitchhiker", ns)
 assert(loadfile("Hitchhiker/Protocol.lua"))("Hitchhiker", ns)
 assert(loadfile("Hitchhiker/Rides.lua"))("Hitchhiker", ns)
 assert(loadfile("Hitchhiker/Location.lua"))("Hitchhiker", ns)
+assert(loadfile("Hitchhiker/Travel.lua"))("Hitchhiker", ns)
 assert(loadfile("Hitchhiker/Ledger.lua"))("Hitchhiker", ns)
 assert(loadfile("Hitchhiker/Comm.lua"))("Hitchhiker", ns)
 assert(loadfile("Hitchhiker/Trade.lua"))("Hitchhiker", ns)
@@ -158,7 +178,10 @@ test("every message kind round-trips", function()
             from = { map = 1, x = 0.123, y = 0.456, text = "Here" },
             to = { map = 2, x = 0.789, y = 0.012, text = "There" } },
         { kind = "G", id = "abc123", reason = "expired" },
-        { kind = "O", id = "abc123", faction = "A", level = 5 },
+        { kind = "O", id = "abc123", faction = "A", level = 5, eta = 95,
+            at = { map = 1429, x = 0.25, y = 0.5, text = "Goldshire" } },
+        { kind = "O", id = "abc123", faction = "H", level = 7 }, -- no time, no position
+        { kind = "E", id = "abc123", eta = 40, at = { map = 1453, x = 0.6, y = 0.7, text = "Trade District" } },
         { kind = "A", id = "abc123", fare = 20000 },
         { kind = "D", id = "abc123" },
         { kind = "S", id = "abc123", state = "arrived" },
@@ -185,9 +208,15 @@ test("every message kind round-trips", function()
             eq(back.to.text, m.to.text, "to.text")
         elseif m.kind == "G" or m.kind == "X" then
             eq(back.reason, m.reason, "reason")
-        elseif m.kind == "O" then
-            eq(back.faction, m.faction, "faction")
-            eq(back.level, m.level, "level")
+        elseif m.kind == "O" or m.kind == "E" then
+            if m.kind == "O" then
+                eq(back.faction, m.faction, "faction")
+                eq(back.level, m.level, "level")
+            end
+            eq(back.eta, m.eta, m.kind .. " eta")
+            eq(back.at and back.at.map, m.at and m.at.map, m.kind .. " at.map")
+            eq(back.at and back.at.x, m.at and m.at.x, m.kind .. " at.x")
+            eq(back.at and back.at.text, m.at and m.at.text, m.kind .. " at.text")
         elseif m.kind == "A" then
             eq(back.fare, m.fare, "fare")
         elseif m.kind == "S" then
@@ -211,10 +240,10 @@ end)
 test("oversized, malformed and wrong-version text decodes to nil", function()
     eq(P.Decode(("1~R~id~"):rep(50)), nil, "over MAX_BYTES")
     eq(P.Decode("not a protocol message at all"), nil, "malformed: no version field matches")
-    eq(P.Decode("2~R~abc~100~A~1~0~0~0~~0~0~0~To"), nil, "wrong version")
+    eq(P.Decode("1~R~abc~100~A~1~0~0~0~~0~0~0~To"), nil, "an older version's request")
     eq(P.Decode(nil), nil, "not a string")
     eq(P.Decode(42), nil, "not a string")
-    eq(P.Decode("1~Z~abc"), nil, "unknown kind")
+    eq(P.Decode(P.VERSION .. "~Z~abc"), nil, "unknown kind")
 end)
 
 test("coordinates round-trip to the thousandth", function()
@@ -540,6 +569,64 @@ test("Visible filters by faction, minFare and the blocklist", function()
     eq(R.Visible(req, { otherFaction = false, minFare = 0 }, "A", { ["Rider-A"] = true }), false, "blocked sender")
 end)
 
+test("the fare floor grows with the trip, rounds up to whole silver, and is flat across continents", function()
+    eq(R.MinFare(0), 2000, "no distance: the 20s base")
+    eq(R.MinFare(2300), 13500, "2,300 yd: 20s plus 5s a hundred yards")
+    eq(R.MinFare(101), 2600, "a part of a silver rounds up")
+    eq(R.MinFare(nil, true), 22000, "another continent: the base plus 2g")
+end)
+
+test("a fare under the trip's floor can't be asked, and a driver's copy hides one that is", function()
+    local st = R.New("Rider-A")
+    local out, why = R.Request(st, { fare = 1900, min = 2000, from = { text = "A" }, to = { text = "B" } }, 100)
+    eq(out, nil, "refused under the floor")
+    assert(why:find(HH.Money(2000), 1, true), "the reason names the floor: " .. tostring(why))
+    assert(R.Request(st, { fare = 2000, min = 2000, from = { text = "A" }, to = { text = "B" } }, 100),
+        "exactly the floor is fine")
+
+    local settings = { otherFaction = false, minFare = 0 }
+    eq(R.Visible({ sender = "R", faction = "A", fare = 1900, min = 2000 }, settings, "A"), false, "under the floor")
+    eq(R.Visible({ sender = "R", faction = "A", fare = 2000, min = 2000 }, settings, "A"), true, "at the floor")
+end)
+
+test("the driver's time to the pickup reaches the rider with the offer and each update, and resets per step",
+    function()
+        net = { ["Rider-A"] = mkClient("Rider-A"), ["Driver-B"] = mkClient("Driver-B") }
+        local rider, driver = net["Rider-A"], net["Driver-B"]
+        local now = 3000
+        local pickup = { map = 1429, x = 0.5, y = 0.5, text = "Goldshire" }
+        deliver("Rider-A", assert(R.Request(rider.st, { fare = 5000, from = pickup,
+            to = { map = 1453, x = 0.5, y = 0.5, text = "Trade District" }, faction = "A", level = 10 }, now)), now)
+        local id = next(driver.st.open)
+        local at = { map = 1429, x = 0.1, y = 0.2, text = "Northshire" }
+        deliver("Driver-B", assert(R.Offer(driver.st, id, { faction = "A", level = 20, eta = 95, at = at }, now)),
+            now)
+        local ride = rider.st.ride
+        eq(ride.state, "assigned", "matched")
+        eq(ride.eta, 95, "time to pickup from the offer")
+        eq(ride.etaAt, now, "as of when it came")
+        eq(ride.driverAt and ride.driverAt.text, "Northshire", "where the driver is")
+
+        now = now + R.ETA_EVERY
+        deliver("Driver-B", R.Eta(driver.st, 40, { map = 1429, x = 0.4, y = 0.4, text = "Closer" }, now), now)
+        eq(ride.eta, 40, "updated")
+        eq(ride.etaAt, now, "as of the update")
+        eq(ride.driverAt.text, "Closer", "moved")
+        assert(lastEvent(rider, "eta"), "the rider's window heard")
+
+        -- Someone else claiming to be on the way changes nothing.
+        deliverOne("Stranger-C", "Rider-A", "WHISPER", { kind = "E", id = id, eta = 1 }, now)
+        eq(ride.eta, 40, "a stranger's update is ignored")
+
+        deliver("Driver-B", assert(R.Advance(driver.st, "arrived", now)), now)
+        eq(ride.eta, nil, "at the pickup: no time left to show")
+        eq(#R.Eta(driver.st, 10, at, now), 0, "nothing to send while waiting at the pickup")
+
+        deliver("Driver-B", assert(R.Advance(driver.st, "riding", now)), now)
+        deliver("Driver-B", R.Eta(driver.st, 300, at, now), now)
+        eq(ride.eta, 300, "now the time to the destination")
+    end)
+
 test("Finish is refused before riding", function()
     local st = R.New("Rider-A")
     st.ride = { role = "rider", id = "r1", partner = "Driver-B", state = "assigned", fare = 100, paid = 0 }
@@ -690,7 +777,65 @@ test("CHAT_MSG_ADDON with a request on CHANNEL lands in HH.OpenRequests()", func
     eq(open[1].sender, "Other-Player", "keyed by the sender")
 end)
 
-test("HH.Request sends a CHANNEL addon message with the channel index as the target", function()
+-- Two places in Elwynn 1,200 yd apart: a 20s + 60s = 80s floor.
+local GOLDSHIRE = { map = 1429, x = 0.1, y = 0.1, text = "Goldshire" }
+local TOWER = { map = 1429, x = 0.5, y = 0.1, text = "Tower of Azora" }
+
+test("a request on the channel gets this copy's fare floor, and one paying less stays hidden", function()
+    freshDB()
+    assert(loadfile("Hitchhiker/Comm.lua"))("Hitchhiker", ns)
+    clock, timers, sentAddon = 22500, {}, {}
+    channelIndexes = { HitchhikerRides = 3 }
+    HH.CommHandlers.PLAYER_LOGIN()
+    advance(11)
+    for id, fare in pairs({ cheap1 = 7900, fair1 = 8000 }) do
+        HH.CommHandlers.CHAT_MSG_ADDON(P.PREFIX, assert(P.Encode({ kind = "R", id = id, fare = fare, faction = "A",
+            level = 20, from = GOLDSHIRE, to = TOWER })), "CHANNEL", "Rider-" .. id)
+    end
+    eq(HH.state.open.cheap1.min, 8000, "the floor this copy worked out")
+    local open = HH.OpenRequests()
+    eq(#open, 1, "only the one paying the floor shows")
+    eq(open[1].id, "fair1", "the fair one")
+    assert(HH.WhyHidden(HH.state.open.cheap1):find("minimum", 1, true), "and the cheap one says why")
+end)
+
+test("as driver, your time to the pickup goes out with the offer and again every ETA_EVERY seconds", function()
+    freshDB()
+    assert(loadfile("Hitchhiker/Comm.lua"))("Hitchhiker", ns)
+    clock, timers, sentAddon = 22700, {}, {}
+    channelIndexes = { HitchhikerRides = 3 }
+    playerAt = { map = 1429, x = 0.1, y = 0.1 }
+    HH.CommHandlers.PLAYER_LOGIN()
+    advance(11)
+    local pickup = { map = 1429, x = 0.1, y = 0.45, text = "Pickup" } -- 700 yd south of you
+    HH.CommHandlers.CHAT_MSG_ADDON(P.PREFIX, assert(P.Encode({ kind = "R", id = "ride1", fare = 9000,
+        faction = "A", level = 20, from = pickup, to = TOWER })), "CHANNEL", "Rider-Z")
+
+    local function lastWhisper(kind)
+        for i = #sentAddon, 1, -1 do
+            local m = sentAddon[i].dist == "WHISPER" and P.Decode(sentAddon[i].text)
+            if m and m.kind == kind then
+                return m
+            end
+        end
+    end
+    eq(HH.Offer("ride1"), true, "offered")
+    advance(1)
+    local offer = assert(lastWhisper("O"), "the offer went out")
+    eq(offer.eta, 125, "700 yd running, roads bending: 700 * 1.25 / 7 s")
+    eq(offer.at and offer.at.map, 1429, "with where you are")
+
+    HH.CommHandlers.CHAT_MSG_ADDON(P.PREFIX, assert(P.Encode({ kind = "A", id = "ride1", fare = 9000 })),
+        "WHISPER", "Rider-Z")
+    eq(HH.Ride().state, "assigned", "the rider took you")
+    playerAt = { map = 1429, x = 0.1, y = 0.3 } -- you've come 400 yd closer
+    advance(R.ETA_EVERY + 5)
+    local update = assert(lastWhisper("E"), "an update went out")
+    eq(update.eta, 54, "300 yd left: 300 * 1.25 / 7 s")
+    playerAt = nil
+end)
+
+test("HH.Request needs both places on the map and the trip's floor, then goes out on the channel", function()
     freshDB()
     assert(loadfile("Hitchhiker/Comm.lua"))("Hitchhiker", ns)
     clock, timers, sentAddon = 23000, {}, {}
@@ -699,12 +844,17 @@ test("HH.Request sends a CHANNEL addon message with the channel index as the tar
     advance(11)
     assert(HH.Connected(), "connected for this test")
 
-    local ok = HH.Request(50000, { text = "Destination" })
-    eq(ok, true, "request accepted")
+    eq(HH.Request(50000, TOWER), false, "refused while the game won't say where you are")
+    playerAt = { map = GOLDSHIRE.map, x = GOLDSHIRE.x, y = GOLDSHIRE.y }
+    eq(HH.Request(50000, { text = "Destination" }), false, "refused: a destination by name only")
+    eq(HH.Request(7900, TOWER), false, "refused: under the 80s floor")
+    eq(#sentAddon, 0, "nothing sent for any of those")
+    eq(HH.Request(8000, TOWER), true, "the floor itself is accepted")
     eq(#sentAddon, 1, "one addon message sent")
     eq(sentAddon[1].dist, "CHANNEL", "sent on the channel")
     eq(sentAddon[1].target, "9", "target is the channel index, as a string")
     eq(sentAddon[1].prefix, P.PREFIX, "right prefix")
+    playerAt = nil
 end)
 
 test("developer mode: you drive your own request as the test driver, and nothing of it leaves the client", function()
@@ -718,7 +868,8 @@ test("developer mode: you drive your own request as the test driver, and nothing
     assert(HH.Debug(), "developer mode on for a developer account")
     assert(HH.test, "the test driver seat exists")
 
-    eq(HH.Request(100, { text = "Test destination" }), true, "asked")
+    playerAt = { map = GOLDSHIRE.map, x = GOLDSHIRE.x, y = GOLDSHIRE.y }
+    eq(HH.Request(HH.MinFare(HH.Here(), TOWER), TOWER), true, "asked")
     advance(1)
     local own
     for _, req in ipairs(HH.OpenRequests()) do
@@ -745,7 +896,40 @@ test("developer mode: you drive your own request as the test driver, and nothing
     for _, m in ipairs(sentAddon) do
         eq(m.dist, "CHANNEL", "only the request itself went out; no whisper to the test driver")
     end
-    BNGetInfo = nil
+    BNGetInfo, playerAt = nil, nil
+end)
+
+---------------------------------------------------------------------------
+-- Travel
+---------------------------------------------------------------------------
+
+test("an estimate takes Polestar's route when it's quicker and the straight run when that is", function()
+    clock = clock + 10 -- past any estimate an earlier test left in the cache
+    playerAt = { map = GOLDSHIRE.map, x = GOLDSHIRE.x, y = GOLDSHIRE.y }
+    local answer, why
+    Polestar = { Nav = { API = { version = 1, Estimate = function() return answer, why end } } }
+    local run = math.floor(1200 * 1.25 / 7 + 0.5) -- 214 s: running to the tower, 1,200 yd away
+
+    answer = 100 -- say, a flight path you have
+    eq(HH.Estimate(nil, TOWER), 100, "Polestar's quicker route")
+    eq(select(2, HH.Estimate(nil, TOWER)), "polestar", "and says so")
+
+    clock = clock + 10 -- past the cache
+    answer = 900
+    eq(HH.Estimate(nil, TOWER), run, "the straight run beats a slow route")
+
+    clock = clock + 10
+    answer, why = nil, "busy" -- Polestar's planner has spent this frame
+    eq(HH.Estimate(nil, TOWER), run, "busy: still an answer")
+
+    local durotar = { map = 1411, x = 0.5, y = 0.5, text = "Razor Hill" }
+    eq(HH.Yards(nil, durotar), nil, "no straight line to another continent")
+    answer, why = 1500, nil
+    eq(HH.Estimate(nil, durotar), 1500, "only Polestar knows the boat")
+    Polestar = nil
+    clock = clock + 10
+    eq(HH.Estimate(nil, durotar), nil, "without Polestar, nobody knows")
+    playerAt = nil
 end)
 
 ---------------------------------------------------------------------------

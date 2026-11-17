@@ -7,11 +7,16 @@
 --     R  request   id ~ fare ~ faction ~ level ~ from (map ~ x ~ y ~ text) ~ to (map ~ x ~ y ~ text)
 --     G  gone      id ~ reason              the request is taken, cancelled or expired
 --   Whispered between one rider and one driver:
---     O  offer     id ~ faction ~ level     a driver takes the request
+--     O  offer     id ~ faction ~ level ~ eta ~ at (map ~ x ~ y ~ text)   a driver takes the request, from `at`,
+--                                                                         `eta` seconds from the pickup
 --     A  assign    id ~ fare                the rider picks that driver
 --     D  decline   id                       the rider picked someone else
 --     S  state     id ~ state               the driver's progress: arrived, riding, dropped
+--     E  eta       id ~ eta ~ at (map ~ x ~ y ~ text)   the driver's time to the pickup, or once the rider is
+--                                                       aboard to the destination, and where they are
 --     X  cancel    id ~ reason              either side calls the ride off
+--
+-- An eta is whole seconds, empty when the driver's copy can't tell.
 --
 -- Fares are copper. Map positions are a uiMapID and x, y in thousandths of the map (0 map: no position). Place
 -- names come from the sender, so they are cleaned (HH.Clean) on the way in and out.
@@ -23,7 +28,8 @@ local P = {}
 ns.Protocol = P
 
 P.PREFIX = "Hitchhiker"
-P.VERSION = "1"
+P.VERSION = "2"
+P.MAX_ETA = 6 * 3600
 P.MAX_BYTES = 255 -- the client's limit for one addon message
 
 P.STATES = { arrived = true, riding = true, dropped = true }
@@ -99,9 +105,16 @@ function P.Encode(m)
         end
     elseif m.kind == "G" or m.kind == "X" then
         f[#f + 1] = m.reason or ""
-    elseif m.kind == "O" then
-        f[#f + 1] = m.faction or "N"
-        f[#f + 1] = tostring(int(m.level, 0) or 0)
+    elseif m.kind == "O" or m.kind == "E" then
+        if m.kind == "O" then
+            f[#f + 1] = m.faction or "N"
+            f[#f + 1] = tostring(int(m.level, 0) or 0)
+        end
+        local eta = int(m.eta, 0, P.MAX_ETA)
+        f[#f + 1] = eta and tostring(eta) or ""
+        for _, v in ipairs(point(m.at)) do
+            f[#f + 1] = v
+        end
     elseif m.kind == "A" then
         f[#f + 1] = tostring(int(m.fare, 0, HH.MAX_FARE) or 0)
     elseif m.kind == "S" then
@@ -140,9 +153,16 @@ function P.Decode(text)
         m.reason = P.GONE[f[4]] and f[4] or nil
     elseif m.kind == "X" then
         m.reason = P.CANCEL[f[4]] and f[4] or nil
-    elseif m.kind == "O" then
-        m.faction = (f[4] == "A" or f[4] == "H") and f[4] or "N"
-        m.level = int(f[5], 0, 1000) or 0
+    elseif m.kind == "O" or m.kind == "E" then
+        local i = 4
+        if m.kind == "O" then
+            m.faction = (f[4] == "A" or f[4] == "H") and f[4] or "N"
+            m.level = int(f[5], 0, 1000) or 0
+            i = 6
+        end
+        m.eta = int(f[i], 0, P.MAX_ETA)
+        local at = readPoint(f, i + 1)
+        m.at = at and (at.map or at.text ~= "") and at or nil
     elseif m.kind == "A" then
         m.fare = int(f[4], 0, HH.MAX_FARE)
         if not m.fare then

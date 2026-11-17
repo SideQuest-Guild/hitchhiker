@@ -239,7 +239,9 @@ HH.DEFAULTS = {
     minFare = 0, -- copper: hide requests that pay less
     theme = "classic", -- Theme.lua; takes effect on the next reload
     debug = true, -- developer mode, on developer accounts only (HH.IsDev)
+    navigate = true, -- driving: an arrow and map line to the pickup, then the destination (UI/Nav.lua)
     cardPoint = nil, -- where the ride card was dragged to
+    arrowPoint = nil, -- where the driver's arrow was dragged to (UI/Nav.lua)
     windowPoint = nil,
 }
 

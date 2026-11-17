@@ -6,12 +6,14 @@ words; keep it current. `curseforge/description.md` is the README without Instal
 
 ## Layout
 - `Hitchhiker/`: the addon. `Hitchhiker.toc` lists the files in load order.
-  - `Core.lua` helpers and saved data, `Protocol.lua` the wire format, `Rides.lua` the ride state machine,
-    `Location.lua` places and waypoints, `Ledger.lua` history, ratings, reports, blocklist, `Comm.lua` the channel,
-    whispers and the actions the UI calls, `Trade.lua` paying by trade. None of these draw frames.
+  - `Core.lua` helpers and saved data, `Protocol.lua` the wire format, `Rides.lua` the ride state machine (and
+    the fare floor, `R.MinFare`), `Location.lua` your place, map pin and the game's waypoint, `Travel.lua` yards,
+    speeds, travel times and the ride's goal, `Ledger.lua` history, ratings, reports, blocklist, `Comm.lua` the
+    channel, whispers and the actions the UI calls, `Trade.lua` paying by trade. None of these draw frames.
   - `UI/`: `Theme.lua` the looks (Classic, Rideshare, Rideshare dark), `Widgets.lua` every builder in the theme in
     use, `Popup.lua` the driver's request card, `Card.lua` the ride cards (with the secure Follow button),
-    `Rate.lua` rating/report/log, `Window.lua` the tabs and slash commands, `Minimap.lua` the LibDBIcon button.
+    `Nav.lua` the driver's arrow and the world-map overlay, `Rate.lua` rating/report/log, `Window.lua` the tabs
+    and slash commands, `Minimap.lua` the LibDBIcon button.
   - `Media/`: `icon.tga`/`icon-square.tga` (the route tile), shapes for the flat themes (`circle`, `ring`,
     `square`, `star`, `shadow`), and Inter (OFL). `Libs/`: LibStub, CallbackHandler, LibDataBroker, LibDBIcon.
 - `tests/run_tests.lua` runs everything but `UI/` outside the game against a fake client.
@@ -34,7 +36,8 @@ words; keep it current. `curseforge/description.md` is the README without Instal
 
 ## Working
 - Before you commit: `luajit tests/run_tests.lua` and `luacheck Hitchhiker tests`. CI runs the same.
-- Commits are SSH-signed via 1Password. If signing fails, ask the user to unlock it; never turn signing off.
+- Commits are SSH-signed through the SSH agent (Secretive). If signing fails, ask the user to approve or unlock
+  it; never turn signing off.
 - Commit subjects are Conventional Commits written as plain sentences; they become the CurseForge changelog.
 - Releases: as in `../quest-ping` (`git cliff --tag vX.Y.Z -o CHANGELOG.md`, signed tag, push). The release
   workflow uploads to CurseForge once the `.toc` has an `X-Curse-Project-ID` and the repo has a `CF_API_KEY`.
@@ -72,3 +75,6 @@ addon (checked 2026-11-16 against `Ketho/BlizzardInterfaceResources` and `Gethe/
   may).
 - Whether `/follow party1` and two-seat mounts behave as expected on Forever.
 - That `ChatFrame:RemoveChannel` keeps the ride channel out of every chat window after a reload.
+- The speed spell IDs in `Travel.lua` (5118, 13159, 783, 2645) on Forever; learned speeds cover them if wrong.
+- What `GetUnitSpeed`'s flight speed reports while skyriding, and whether `IsFlyableArea` is true where Forever
+  lets you fly.

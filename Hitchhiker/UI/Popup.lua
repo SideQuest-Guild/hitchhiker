@@ -106,6 +106,13 @@ local function create()
         decline:SetScript("OnClick", function()
             close(false)
         end)
+        local map = W.Button(frame, "Map", 64, function()
+            if showing and HH.ShowOnMap then
+                HH.ShowOnMap(showing)
+            end
+        end, "secondary")
+        map:SetHeight(30)
+        map:SetPoint("RIGHT", decline, "LEFT", -8, 0)
     else
         local accept = W.Button(frame, ACCEPT or "Accept", 140, function()
             close(true)
@@ -115,6 +122,12 @@ local function create()
             close(false)
         end)
         decline:SetPoint("BOTTOMRIGHT", -16, 14)
+        local map = W.Button(frame, "Map", 60, function()
+            if showing and HH.ShowOnMap then
+                HH.ShowOnMap(showing)
+            end
+        end)
+        map:SetPoint("TOPRIGHT", -14, -14)
     end
 
     frame:SetScript("OnUpdate", function(self)
@@ -148,7 +161,11 @@ local function fill(req)
         parts[#parts + 1] = W.Color("negative", "hidden for you: " .. req.filtered)
     end
     frame.sub:SetText(table.concat(parts, "  \194\183  "))
-    frame.route:SetRoute(HH.Where(req.from), HH.Where(req.to))
+    -- Pickup: how far and how long for you to get there. Destination: how long the trip is.
+    local away = HH.Away(req.from)
+    local trip = HH.Yards(req.from, req.to)
+    frame.route:SetRoute((req.from.text or "?") .. (away and ("  \194\183  " .. away) or ""),
+        (req.to.text or "?") .. (trip and ("  \194\183  %d yd trip"):format(trip) or ""))
 end
 
 showNext = function()

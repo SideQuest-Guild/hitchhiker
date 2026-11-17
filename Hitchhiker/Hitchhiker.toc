@@ -6,6 +6,7 @@
 ## IconTexture: Interface\AddOns\Hitchhiker\Media\icon
 ## AddonCompartmentFunc: Hitchhiker_OnAddonCompartmentClick
 ## SavedVariables: HitchhikerDB
+## OptionalDeps: Polestar
 ## X-License: MIT
 ## X-Website: https://github.com/SideQuest-Guild/hitchhiker
 
@@ -17,6 +18,7 @@ Core.lua
 Protocol.lua
 Rides.lua
 Location.lua
+Travel.lua
 Ledger.lua
 Comm.lua
 Trade.lua
@@ -24,6 +26,7 @@ UI\Theme.lua
 UI\Widgets.lua
 UI\Popup.lua
 UI\Card.lua
+UI\Nav.lua
 UI\Rate.lua
 UI\Window.lua
 UI\Minimap.lua

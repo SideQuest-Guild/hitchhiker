@@ -43,6 +43,7 @@ end
 local function now()
     return GetServerTime()
 end
+HH.Now = now -- the clock rides run on (ride.etaAt and the log's times)
 
 --- Developer mode's message log: `dir` is "in", "out" or "test", `text` the wire text.
 function HH.Log(dir, dist, who, text, note)
@@ -158,6 +159,9 @@ apply = function(seat, out, events)
         if seat == HH.test and (e[1] == "request" or e[1] == "requestGone") then
             ride.own = true -- an open request the test driver heard: your own
         end
+        if e[1] == "request" then
+            ride.min = HH.MinFare(ride.from, ride.to) -- the trip's floor, as this copy works it out
+        end
         if e[1] == "ended" and ride.matched and HH.Record and seat == HH.state then
             HH.Record(ride)
         end
@@ -183,24 +187,54 @@ local function seatOf(seat)
     return seat or HH.state
 end
 
---- Ask for a ride to `to` (a place) paying `fare` copper, picked up where you stand.
+--- Ask for a ride to `to` (a place) paying `fare` copper, picked up where you stand. The fare can't be under the
+-- trip's floor (HH.MinFare), so both places need a map position.
 function HH.Request(fare, to)
     if not channel.index and not HH.test then
         return false, "Not connected to the ride channel yet."
     end
+    local from = HH.Here()
+    if not from.map then
+        return false, "The game won't say where you are here. Step outside and try again."
+    elseif not (to and to.map) then
+        return false, "Pick where you're going on the map: ctrl-click the world map, then Use map pin."
+    end
     return act(HH.state, R.Request(HH.state, {
-        fare = fare, from = HH.Here(), to = to, faction = HH.Faction(), level = UnitLevel("player"),
+        fare = fare, min = HH.MinFare(from, to), from = from, to = to, faction = HH.Faction(),
+        level = UnitLevel("player"),
     }, now()))
 end
 
 function HH.Offer(id, seat)
     seat = seatOf(seat)
-    return act(seat, R.Offer(seat, id, { faction = HH.Faction(), level = UnitLevel("player") }, now()))
+    local req = seat and seat.open[id]
+    local eta = req and HH.Estimate(nil, req.from)
+    return act(seat, R.Offer(seat, id, {
+        faction = HH.Faction(), level = UnitLevel("player"), eta = eta, at = HH.Here(),
+    }, now()))
+end
+
+-- As driver, tell the rider how long until you're there (or, once they're aboard, at the destination): every
+-- R.ETA_EVERY seconds, and right after each step.
+local function sendEta(seat, force)
+    local ride = seat and R.Active(seat)
+    if not ride or ride.role ~= "driver" or not (ride.state == "assigned" or ride.state == "riding") then
+        return
+    end
+    if not force and ride.etaSent and now() - ride.etaSent < R.ETA_EVERY then
+        return
+    end
+    local goal = HH.Goal(ride)
+    apply(seat, R.Eta(seat, HH.Estimate(nil, goal), HH.Here(), now()))
 end
 
 function HH.Advance(state, seat)
     seat = seatOf(seat)
-    return act(seat, R.Advance(seat, state, now()))
+    local ok, why = act(seat, R.Advance(seat, state, now()))
+    if ok then
+        sendEta(seat, true)
+    end
+    return ok, why
 end
 
 function HH.Cancel(seat)
@@ -250,6 +284,8 @@ function HH.WhyHidden(req)
         return "blocked"
     elseif not HH.db.settings.otherFaction and req.faction ~= HH.Faction() then
         return "other faction"
+    elseif req.min and (req.fare or 0) < req.min then
+        return "under the trip's minimum " .. HH.Money(req.min)
     end
     return "fare under your minimum"
 end
@@ -338,8 +374,10 @@ function handlers.PLAYER_LOGIN()
     C_Timer.After(JOIN_DELAY, HH.UpdateTestSeat) -- Battle.net answers BNGetInfo by then
     C_Timer.NewTicker(TICK, function()
         apply(HH.state, R.Tick(HH.state, now()))
+        sendEta(HH.state)
         if HH.test then
             apply(HH.test, R.Tick(HH.test, now()))
+            sendEta(HH.test)
         end
     end)
 end

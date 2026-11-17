@@ -12,8 +12,12 @@
 -- (arrived at the pickup, rider aboard, dropped off); the rider's copy follows. A ride is done once it is dropped
 -- off and the fare is paid, or when either side presses Finish.
 --
+-- Fares have a floor set by the trip's length (R.MinFare), worked out from the request's two places so every copy
+-- agrees: a rider can't ask for less, and a driver's copy hides any request that does. The driver's copy tells the
+-- rider how long until pickup (in the offer, then every so often) and, once aboard, how long to the destination.
+--
 -- Returns: `out`, a list of { to = "CHANNEL" | key, msg = { kind, id, ... } }, and `events`, a list of
--- { name, data } for the window: request, requestGone, assigned, state, lost, cancelled, ended, paid.
+-- { name, data } for the window: request, requestGone, assigned, state, eta, lost, cancelled, ended, paid.
 
 local _, ns = ...
 local HH = ns.HH
@@ -27,9 +31,25 @@ R.OPEN_FOR = 120 -- a driver forgets a request not heard in this long
 R.OFFER_WAIT = 30 -- a driver gives up on an offer the rider hasn't answered
 R.RATE_WINDOW, R.RATE_MAX = 10, 8 -- messages one player may send us per window before we drop the rest
 R.LOG_MAX = 40
+R.ETA_EVERY = 20 -- seconds between the driver's time-to-pickup (or to-destination) updates
+R.BASE_FARE = 2000 -- copper: the floor for any ride (20 silver)
+R.PER_100_YARDS = 500 -- copper added per 100 yards between pickup and destination (5 silver)
+R.FAR_FARE = 20000 -- copper added when the destination is on another continent (2 gold)
 
 local ORDER = { searching = 0, offered = 0, assigned = 1, arrived = 2, riding = 3, dropped = 4, done = 5 }
 R.ORDER = ORDER
+
+--- The least a ride may pay: R.BASE_FARE plus R.PER_100_YARDS a hundred yards (`yards` straight between pickup
+-- and destination), or plus R.FAR_FARE across continents (`far`). Rounded up to whole silver.
+function R.MinFare(yards, far)
+    local copper = R.BASE_FARE
+    if far then
+        copper = copper + R.FAR_FARE
+    else
+        copper = copper + math.max(0, tonumber(yards) or 0) * R.PER_100_YARDS / 100
+    end
+    return math.ceil(copper / 100) * 100
+end
 
 local CHANNEL_KINDS = { R = true, G = true }
 
@@ -85,10 +105,14 @@ end
 -- Rider
 ---------------------------------------------------------------------------
 
---- Ask for a ride. `req`: { fare (copper), from, to, faction, level }. Nil, reason when you already have a ride.
+--- Ask for a ride. `req`: { fare (copper), min (the fare floor, HH.MinFare), from, to, faction, level }. Nil,
+-- reason when you already have a ride or the fare is under the floor.
 function R.Request(st, req, now)
     if active(st) then
         return nil, "You already have a ride."
+    end
+    if req.min and (req.fare or 0) < req.min then
+        return nil, ("This trip pays at least %s."):format(HH.Money(req.min))
     end
     local ride = {
         id = req.id or HH.NewID(),
@@ -120,7 +144,8 @@ end
 ---------------------------------------------------------------------------
 
 --- Whether an open request shows for you: not yours, not from someone you blocked, your faction unless
--- `settings.otherFaction`, and paying at least `settings.minFare`.
+-- `settings.otherFaction`, paying at least `settings.minFare` and at least the trip's floor (`req.min`, which
+-- Comm.lua works out when the request arrives).
 function R.Visible(req, settings, myFaction, blocked)
     if blocked and blocked[req.sender] then
         return false
@@ -128,10 +153,14 @@ function R.Visible(req, settings, myFaction, blocked)
     if not settings.otherFaction and req.faction ~= myFaction then
         return false
     end
+    if req.min and (req.fare or 0) < req.min then
+        return false
+    end
     return (req.fare or 0) >= (settings.minFare or 0)
 end
 
---- Offer to drive open request `id`. `me`: { faction, level }.
+--- Offer to drive open request `id`. `me`: { faction, level, eta (seconds to the pickup, or nil), at (your
+-- place) }.
 function R.Offer(st, id, me, now)
     if active(st) then
         return nil, "Finish your current ride first."
@@ -153,10 +182,26 @@ function R.Offer(st, id, me, now)
         state = "offered",
         created = now,
         paid = 0,
+        eta = me.eta,
+        etaAt = me.eta and now,
+        driverAt = me.at,
     }
     log(ride, now, "offered", HH.Money(ride.fare))
     st.ride = ride
-    return { { to = req.sender, msg = { kind = "O", id = id, faction = me.faction, level = me.level } } }, {}
+    return { { to = req.sender, msg = {
+        kind = "O", id = id, faction = me.faction, level = me.level, eta = me.eta, at = me.at,
+    } } }, {}
+end
+
+--- The driver's time to the pickup (until the rider is aboard) or the destination (after), from place `at`: kept
+-- on the ride and sent to the rider. Nothing to send when the ride isn't on its way to either.
+function R.Eta(st, eta, at, now)
+    local ride = active(st)
+    if not ride or ride.role ~= "driver" or not (ride.state == "assigned" or ride.state == "riding") then
+        return {}, {}
+    end
+    ride.eta, ride.etaAt, ride.driverAt, ride.etaSent = eta, eta and now, at, now
+    return { { to = ride.partner, msg = { kind = "E", id = ride.id, eta = eta, at = at } } }, { { "eta", ride } }
 end
 
 --- The driver moves the ride on: "arrived" (at the pickup), "riding" (rider aboard), "dropped" (at the destination).
@@ -170,6 +215,7 @@ function R.Advance(st, state, now)
         return nil, "That isn't the next step."
     end
     ride.state = state
+    ride.eta, ride.etaAt, ride.etaSent = nil, nil, nil -- Comm.lua sends the time to the next goal right away
     log(ride, now, state)
     local events = { { "state", ride } }
     local out = { { to = ride.partner, msg = { kind = "S", id = ride.id, state = state } } }
@@ -264,7 +310,8 @@ function handlers.O(st, sender, m, now, out, events)
     end
     ride.partner, ride.partnerFaction, ride.partnerLevel = sender, m.faction, m.level
     ride.state, ride.matched = "assigned", now
-    log(ride, now, "assigned", sender)
+    ride.eta, ride.etaAt, ride.driverAt = m.eta, m.eta and now, m.at
+    log(ride, now, "assigned", m.eta and ("%s, %d s away"):format(sender, m.eta) or sender)
     out[#out + 1] = { to = sender, msg = { kind = "A", id = ride.id, fare = ride.fare } }
     out[#out + 1] = { to = "CHANNEL", msg = { kind = "G", id = ride.id, reason = "taken" } }
     events[#events + 1] = { "assigned", ride }
@@ -294,6 +341,18 @@ function handlers.D(st, sender, m, now, _, events)
     end
 end
 
+-- The driver's time to the pickup or the destination, and where they are.
+function handlers.E(st, sender, m, now, _, events)
+    local ride = active(st)
+    if not ride or ride.role ~= "rider" or ride.id ~= m.id or ride.partner ~= sender then
+        return
+    end
+    if ride.state == "assigned" or ride.state == "arrived" or ride.state == "riding" then
+        ride.eta, ride.etaAt, ride.driverAt = m.eta, m.eta and now, m.at or ride.driverAt
+        events[#events + 1] = { "eta", ride }
+    end
+end
+
 function handlers.S(st, sender, m, now, _, events)
     local ride = active(st)
     if not ride or ride.role ~= "rider" or ride.id ~= m.id or ride.partner ~= sender then
@@ -301,6 +360,7 @@ function handlers.S(st, sender, m, now, _, events)
     end
     if ORDER[m.state] > ORDER[ride.state] and ORDER[ride.state] >= ORDER.assigned then
         ride.state = m.state
+        ride.eta, ride.etaAt = nil, nil -- the next update counts to the new goal
         log(ride, now, m.state)
         events[#events + 1] = { "state", ride }
         settle(st, events, now)
@@ -316,7 +376,7 @@ function handlers.X(st, sender, m, now, out, events)
         -- The driver dropped out before setting off: search again.
         log(ride, now, "driver busy", sender)
         ride.state, ride.partner, ride.partnerFaction, ride.partnerLevel = "searching", nil, nil, nil
-        ride.matched = nil
+        ride.matched, ride.eta, ride.etaAt, ride.driverAt = nil, nil, nil, nil
         ride.broadcast = now
         out[#out + 1] = { to = "CHANNEL", msg = R.RequestMessage(ride) }
         events[#events + 1] = { "state", ride }

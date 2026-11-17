@@ -1,7 +1,7 @@
 -- Hitchhiker/Location.lua
--- Where you are, where your map pin is, and the game's own waypoint arrow for the driver. A place is
+-- Where you are, where your map pin is, and the game's own waypoint marker for the driver. A place is
 -- { map = uiMapID, x = 0..1, y = 0..1, text = "Valley of Honor, Orgrimmar" }; map is nil when the client won't say
--- (instances, or a position it keeps secret).
+-- (instances, or a position it keeps secret). Distances and travel times are in Travel.lua.
 
 local _, ns = ...
 local HH = ns.HH
@@ -13,9 +13,9 @@ local function mapName(map)
 end
 HH.MapName = mapName
 
--- A map position: a Vector2D (GetPlayerMapPosition) or, on Forever, a plain { x, y } table (the user waypoint's
--- position has no GetXY).
-local function xy(pos)
+--- A position's x and y: a Vector2D's GetXY or, on Forever, a plain { x, y } table (the user waypoint's position,
+-- among others, has no GetXY). Nil when it isn't one, or the client keeps the numbers secret.
+function HH.XY(pos)
     if type(pos) ~= "table" then
         return nil
     end
@@ -26,7 +26,16 @@ local function xy(pos)
         x, y = pos.x, pos.y
     end
     x, y = readable(x), readable(y)
-    if type(x) ~= "number" or type(y) ~= "number" or (x == 0 and y == 0) then
+    if type(x) ~= "number" or type(y) ~= "number" then
+        return nil
+    end
+    return x, y
+end
+
+-- A map position, where 0, 0 means the client doesn't know.
+local function xy(pos)
+    local x, y = HH.XY(pos)
+    if not x or (x == 0 and y == 0) then
         return nil
     end
     return x, y
@@ -78,31 +87,4 @@ function HH.Guide(p)
         pcall(C_SuperTrack.SetSuperTrackedUserWaypoint, true)
     end
     return ok
-end
-
---- Yards from you to `p`, when you're both on the same map and the client gives its size; else nil.
-function HH.Distance(p)
-    if not (p and p.map and C_Map.GetMapWorldSize) then
-        return nil
-    end
-    local here = HH.Here()
-    if here.map ~= p.map then
-        return nil
-    end
-    local w, h = C_Map.GetMapWorldSize(p.map)
-    w, h = readable(w), readable(h)
-    if type(w) ~= "number" or type(h) ~= "number" or w == 0 then
-        return nil
-    end
-    local dx, dy = (here.x - p.x) * w, (here.y - p.y) * h
-    return math.floor(math.sqrt(dx * dx + dy * dy) + 0.5)
-end
-
---- "From" and "to" for a list row: the place name, plus "350 yd" when it's on your map.
-function HH.Where(p)
-    local d = HH.Distance(p)
-    if d then
-        return ("%s (%d yd)"):format(p.text, d)
-    end
-    return p and p.text or "?"
 end

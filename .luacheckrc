@@ -17,6 +17,9 @@ local client = {
     "ERR_TRADE_COMPLETE", "SOUNDKIT", "ACCEPT", "DECLINE", "date", "wipe", "geterrorhandler", "C_SuperTrack",
     "YES", "NO", "CLOSE", "UIErrorsFrame", "GameTooltip",
     "BNGetInfo", "C_UI", "CreateFont", "Mixin", "BackdropTemplateMixin", "LibStub", "GetTime", -- dev mode, themes
+    "CreateVector2D", "C_SpellBook", "C_MountJournal", "IsFlyableArea", "GetUnitSpeed", "IsMounted", "IsFlying",
+    "Polestar", -- travel estimates (Travel.lua; Polestar is optional)
+    "GetPlayerFacing", "WorldMapFrame", "hooksecurefunc", "ShowUIPanel", -- the driver's arrow, the map overlay
 }
 
 read_globals = {

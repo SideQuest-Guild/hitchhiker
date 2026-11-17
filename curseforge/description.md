@@ -9,19 +9,22 @@ Hitchhiker is peer to peer. It never holds gold and takes no cut: the fare goes 
 ## Riding
 
 1. Open the window (`/hh`, the minimap button, or the addon list on the minimap) on the **Ride** tab.
-2. **Where to:** type a place, or put a pin on the world map (ctrl-click) and press **Use map pin**. A pin gives
-   your driver the game's waypoint arrow to it.
-3. **Fare:** what you'll pay, in gold (`25`, `2.5`, `1g 50s`, or `0` for a free ride). You can't ask for more
-   than you have.
+2. **Where to:** ctrl-click the world map where you're going and press **Use map pin**. Type over the place to
+   give it your own name ("the bank"); the pin stays where you put it.
+3. **Fare:** at least the trip's minimum, which grows with the distance (see **Fares**). The box shows the
+   minimum, and an empty box pays exactly that. Type more to tip up front. Next to it: how far, and about how
+   long the trip takes.
 4. **Ask for a ride** (**Request ride** in the Rideshare looks). Your pickup is where you stand. The request goes
    out for 10 minutes, repeated every 45 seconds so drivers who come on duty late still see it.
 
 A **ride card** then shows what's happening, with the buttons for the next step:
 
-- **Matched:** a driver took it and is coming. They'll invite you to a group.
+- **Matched:** a driver took it and is coming: "Your driver arrives in 3 min", and how many yards away they are.
+  Their copy of Hitchhiker works out the time and sends it again every 20 seconds as they get closer. They'll
+  invite you to a group, and the world map shows where they are.
 - **At your pickup:** get on their mount (a two-seat mount), or press **Follow your driver**. That button only
   shows while your driver is in your group.
-- **Riding:** on the way.
+- **Riding:** on the way, with the time left to the destination.
 - **Dropped off:** press **Pay**. Hitchhiker opens a trade with your driver and puts buttons over the trade
   window: **Fare**, **+10% tip** and **+20% tip** fill in the gold. You press the game's Trade button yourself.
 
@@ -30,21 +33,43 @@ toward the fare.
 
 ## Driving
 
-1. On the **Drive** tab, tick **I'm driving**. Each new request pops up with the fare, the rider, the pickup and
-   the destination, and 30 seconds to **Accept** (or decline), with a sound and a taskbar flash (you can turn
-   those off).
+1. On the **Drive** tab, tick **I'm driving**. Each new request pops up with the fare, the rider, the pickup
+   (how far, and how long it'd take you to get there) and the destination (how long the trip is), and 30
+   seconds to **Accept** (or decline), with a sound and a taskbar flash (you can turn those off). **Map** shows
+   the pickup, the destination and the route between them on the world map.
 2. Filters: requests from your own faction only (or tick **Show the other faction's requests too**), and an
-   optional minimum fare.
-3. The list on the Drive tab shows every open request; **Take it** works there too. Hover a row for the details.
+   optional minimum fare of your own on top of the trip's minimum.
+3. The list on the Drive tab shows every open request with how far the pickup is; **Take it** works there too.
+   Hover a row for the details; click it to see it on the map.
 
 When you accept, the rider's addon picks the first driver who answered. If someone beat you to it, the ride card
-says so. Once it's yours:
+says so. Once it's yours, an arrow and a line on the world map lead you to the pickup, then to the destination
+once the rider is aboard (**Arrow and map line** on the Settings tab turns them off):
 
-- **Invite** puts the rider in your group, **Guide me** puts the game's waypoint arrow on the pickup, and
-  **I'm here** tells the rider you've arrived.
-- **Rider aboard** once they're on your mount or following you, then **Guide me** to the destination.
+- **Invite** puts the rider in your group, **Guide me** puts the arrow back on the pickup, and **I'm here**
+  tells the rider you've arrived.
+- **Rider aboard** once they're on your mount or following you.
 - **Dropped off** when you're there. The ride finishes by itself once the rider has paid the fare by trade, or
   press **Finish**.
+
+## Fares
+
+Every trip has a minimum fare: **20 silver, plus 5 silver per 100 yards** in a straight line from pickup to
+destination, rounded up to the silver. A trip to another continent is 20 silver plus a flat **2 gold**. Every
+copy of Hitchhiker works the minimum out the same way from the request's two places, so a request asking less
+never reaches a driver. Riders can always offer more.
+
+## Travel times
+
+Times are the quicker of two guesses, from wherever the one asking stands:
+
+- **Straight there at your best speed:** flying where you can fly, else your mount, else running, with Aspect of
+  the Cheetah, Travel Form or Ghost Wolf if you know them. Hitchhiker learns your real speeds as you play.
+- **[Polestar](https://github.com/fitzforge/polestar)'s route planner,** when you have Polestar installed: it
+  knows the flight paths you've learned, boats and zeppelins, and your Hearthstone. With Polestar, the driver's
+  arrow and map line are Polestar's own, routed the way it would walk you there.
+
+Without Polestar, Hitchhiker draws its own arrow and a straight line on the map.
 
 ## Ratings, reports and blocking
 
@@ -84,6 +109,8 @@ The Settings tab also hides or shows the minimap button. Left-click it for the w
   few seconds after you log in and takes out of your chat windows. If that channel is locked, every copy moves to
   `HitchhikerRides2`, then `HitchhikerRides3`.
 - Everything between a rider and their driver goes by hidden addon whispers.
+- Rider and driver need versions of Hitchhiker that speak the same message format. When the format changes (as
+  it did when travel times were added), older copies stop seeing newer requests until they update.
 - A player who sends more than 8 messages in 10 seconds is ignored for the rest of that window.
 - Place names from other players are cleaned before they're shown, so nobody can slip links or textures into
   your window.

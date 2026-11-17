@@ -3,7 +3,7 @@
 --   Ride      ask for a ride: where to, and the fare you'll pay the driver by trade at the end.
 --   Drive     turn driving on, filter what pops up, and take any open request from the list.
 --   History   past rides: rate, report, copy the log, block or unblock.
---   Settings  the look (theme) and the minimap button.
+--   Settings  the look (theme), the driver's arrow and map line, and the minimap button.
 --   Debug     developer accounts only: developer mode, the test ride, and every message in and out.
 -- The ride itself runs on the ride card (Card.lua).
 
@@ -13,7 +13,7 @@ local HH, W, T = ns.HH, ns.W, ns.Theme
 local ROW = 26
 local window, tab, pickTab
 local pages, updaters, tabNames = {}, {}, {}
-local dest -- the destination picked with "Use map pin" (a place), while the box still shows its text
+local dest -- the destination: the map pin picked with "Use map pin" (a place), named by what's typed in the box
 local requestRows, historyRows = {}, {}
 local selected -- the history ride picked
 
@@ -64,41 +64,48 @@ local function buildRide(page)
     page.to = W.EditBox(box, width - 190, HH.MAX_TEXT, "Where to?")
     page.to:SetPoint("LEFT", square, "RIGHT", flat and 10 or 18, 0)
     page.to:HookScript("OnTextChanged", function(self, user) -- hooked: the placeholder hint uses it too
-        if user and dest and self:GetText() ~= dest.text then
-            dest = nil -- typed over the pin: a place by name only
+        if user and dest then
+            local name = HH.Clean(self:GetText())
+            dest.text = name ~= "" and name or dest.pinText -- typed over the pin: the same spot, your name for it
         end
     end)
     local pin = W.Button(box, "Use map pin", 120, function()
         local p = HH.Pin()
         if not p then
-            W.Result(false, "Ctrl-click the world map to place a pin first.")
+            W.Result(false, "Ctrl-click the world map where you're going to place a pin first.")
             return
         end
+        p.pinText = p.text
         dest = p
         page.to:SetText(p.text)
+        page.fare:SetText("")
+        updaters.Ride(page)
     end)
     pin:SetPoint("LEFT", page.to, "RIGHT", 8, 0)
 
     local hint = W.Label(page, "muted")
     hint:SetPoint("TOPLEFT", box, "BOTTOMLEFT", 2, -6)
-    hint:SetText("A place name, or ctrl-click the world map and use the pin, so your driver gets an arrow to it.")
+    hint:SetText("Ctrl-click the world map where you're going, then Use map pin. Type over it to name the place.")
 
     local fareLabel = W.Label(page, "heading")
     fareLabel:SetPoint("TOPLEFT", box, "BOTTOMLEFT", 0, flat and -40 or -36)
     fareLabel:SetText("Fare")
-    page.fare = W.EditBox(page, 120, 12, "25")
+    page.fare = W.EditBox(page, 120, 12, "")
     page.fare:SetPoint("LEFT", fareLabel, "LEFT", 60, 0)
-    local fareHint = W.Label(page, "muted")
-    fareHint:SetPoint("LEFT", page.fare, "RIGHT", 12, 0)
-    fareHint:SetText("gold: 25, 2.5 or 1g 50s. 0 for a free ride.")
+    page.fareHint = W.Label(page, "muted")
+    page.fareHint:SetPoint("LEFT", page.fare, "RIGHT", 12, 0)
+    page.fareHint:SetPoint("RIGHT", page, "RIGHT", 0, 0)
+    page.fareHint:SetJustifyH("LEFT")
 
     page.ask = W.Button(page, flat and "Request ride" or "Ask for a ride", flat and width or 160, function()
-        local to = dest or { text = HH.Clean(page.to:GetText()) }
-        if to.text == "" then
-            W.Result(false, "Where to?")
+        local to = dest
+        if not to then
+            W.Result(false, "Where to? Ctrl-click the world map, then Use map pin.")
             return
         end
-        local fare = HH.ParseMoney(page.fare:GetText() ~= "" and page.fare:GetText() or nil)
+        local min = HH.MinFare(HH.Here(), to) or 0
+        local typed = page.fare:GetText()
+        local fare = typed == "" and min or HH.ParseMoney(typed)
         if not fare then
             W.Result(false, "The fare isn't an amount of gold.")
             return
@@ -127,8 +134,27 @@ local function buildRide(page)
         .. "and a tip. Hitchhiker never holds anyone's gold.")
 end
 
+-- "At least 1g 20s for 2,300 yd, about 3 min": the trip's floor and how long it takes at your speed.
+local function tripText(from, to)
+    local min = HH.MinFare(from, to)
+    if not min then
+        return "Pick where you're going to see the fare."
+    end
+    local yards = HH.Yards(from, to)
+    local secs = HH.Estimate(from, to)
+    return ("At least %s%s%s. More is a tip up front."):format(HH.Money(min),
+        yards and (" for %d yd"):format(yards) or " (another continent)",
+        secs and (", about " .. HH.Duration(secs)) or "")
+end
+
 updaters.Ride = function(page)
-    page.pickup:SetText(HH.Here().text)
+    local here = HH.Here()
+    page.pickup:SetText(here.text)
+    page.fareHint:SetText(tripText(here, dest))
+    local min = dest and HH.MinFare(here, dest)
+    if page.fare.hint then -- flat themes: the floor shows in grey in the empty box, and is what an empty box pays
+        page.fare.hint:SetText(min and HH.Money(min) or "")
+    end
     local ride = HH.Ride()
     page.ask:SetEnabled(ride == nil and (HH.Connected() or HH.test ~= nil))
     if ride then
@@ -164,6 +190,11 @@ local function requestRow(parent, i)
     end, "go")
     r.take:SetPoint("RIGHT", -4, 0)
     r:EnableMouse(true)
+    r:SetScript("OnMouseUp", function(self)
+        if self.req and HH.ShowOnMap then
+            HH.ShowOnMap(self.req)
+        end
+    end)
     r:SetScript("OnEnter", function(self)
         local req = self.req
         if not req then
@@ -171,8 +202,10 @@ local function requestRow(parent, i)
         end
         GameTooltip:SetOwner(self, "ANCHOR_RIGHT")
         GameTooltip:AddLine(HH.Display(req.sender))
-        GameTooltip:AddLine("From: " .. HH.Where(req.from), 1, 1, 1)
-        GameTooltip:AddLine("To: " .. HH.Where(req.to), 1, 1, 1)
+        GameTooltip:AddLine("Pickup: " .. (req.from.text or "?") .. (HH.Away(req.from) and
+            (", " .. HH.Away(req.from)) or ""), 1, 1, 1)
+        local trip = HH.Yards(req.from, req.to)
+        GameTooltip:AddLine("To: " .. (req.to.text or "?") .. (trip and (", %d yd trip"):format(trip) or ""), 1, 1, 1)
         GameTooltip:AddLine("Fare: " .. HH.Money(req.fare), 1, 1, 1)
         local rep = HH.Reputation(req.sender)
         if rep then
@@ -181,6 +214,7 @@ local function requestRow(parent, i)
         if req.filtered then
             GameTooltip:AddLine("Your filters hide this: " .. req.filtered, 1, 0.4, 0.4)
         end
+        GameTooltip:AddLine("Click to see it on the map.", 0.7, 0.7, 0.7)
         GameTooltip:Show()
     end)
     r:SetScript("OnLeave", function()
@@ -248,7 +282,9 @@ updaters.Drive = function(page)
         if req.filtered then
             tags[#tags + 1] = W.Color("negative", "hidden: " .. req.filtered)
         end
-        r.text:SetText(("%s  %s to %s  %s%s"):format(HH.Display(req.sender), req.from.text, req.to.text,
+        local away = HH.Away(req.from)
+        r.text:SetText(("%s  %s to %s  %s%s"):format(HH.Display(req.sender),
+            away and W.Color("accent", away) or req.from.text, req.to.text,
             W.Color("muted", HH.Ago(GetServerTime() - req.seen) .. " ago"),
             #tags > 0 and ("  " .. table.concat(tags, "  ")) or ""))
         r:Show()
@@ -417,6 +453,16 @@ local function buildSettings(page)
         end,
     })
     minimap:SetPoint("TOPLEFT", 0, y - 80)
+
+    local nav = W.Label(page, "heading")
+    nav:SetPoint("TOPLEFT", 0, y - 124)
+    nav:SetText("Driving")
+    local arrow = W.Check(page, "Arrow and map line to the pickup, then the destination", "navigate", function()
+        if HH.UpdateNav then
+            HH.UpdateNav()
+        end
+    end)
+    arrow:SetPoint("TOPLEFT", 0, y - 148)
 end
 
 updaters.Settings = function(page)
@@ -466,8 +512,13 @@ local function buildDebug(page)
     page.info:SetWidth(contentWidth())
 
     local ask = W.Button(page, "Ask a test ride", 140, function()
-        local to = HH.Pin() or { text = "Test destination" }
-        W.Result(HH.Request(100, to)) -- 1 silver, so the ride waits for Pay like a real one
+        local here = HH.Here()
+        local to = HH.Pin()
+        if not to and here.map then -- no pin: a spot a little east of you
+            to = { map = here.map, x = math.min(here.x + 0.03, 1), y = here.y, text = "Test destination" }
+        end
+        -- The trip's floor, so the ride waits for Pay like a real one (test Pay moves no gold).
+        W.Result(HH.Request(to and HH.MinFare(here, to) or 0, to))
     end, "primary")
     ask:SetPoint("TOPLEFT", 0, -82)
     local clear = W.Button(page, "Clear log", 100, function()

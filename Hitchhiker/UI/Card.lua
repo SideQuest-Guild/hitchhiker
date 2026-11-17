@@ -34,10 +34,16 @@ local function confirm(text, fn)
     StaticPopup_Show("HITCHHIKER_CONFIRM", text, nil, fn)
 end
 
+-- Guide me: the arrow (Polestar's or ours, UI/Nav.lua) back on `p`, and the game's own waypoint on it.
 local function guide(p)
-    if not HH.Guide(p) then
+    if not (p and p.map) then
         HH.Print(("There's no map spot for %s; ask in whispers."):format(p and p.text or "that place"))
+        return
     end
+    if HH.db.settings.navigate and HH.UpdateNav then
+        HH.UpdateNav(true)
+    end
+    HH.Guide(p)
 end
 
 -- The buttons, by name: { label, kind, run(seat, ride) }.
@@ -97,6 +103,15 @@ local ACTIONS = {
     end },
 }
 
+-- "in 3 min" from what the driver last said (seconds as of ride.etaAt), or nil when they haven't.
+local function etaLeft(ride)
+    if not (ride.eta and ride.etaAt) then
+        return nil
+    end
+    local left = ride.eta - (HH.Now() - ride.etaAt)
+    return left > 15 and ("in " .. HH.Duration(left)) or "any moment"
+end
+
 -- Headline, the longer line, and the buttons, by seat and step.
 local function layout(ride)
     local who, to, from = partnerName(ride), ride.to.text, ride.from.text
@@ -106,13 +121,18 @@ local function layout(ride)
             return "Finding your driver", ("Asking drivers for a ride to %s. %s left."):format(to, left),
                 { "cancel" }
         elseif ride.state == "assigned" then
-            return "Your driver is on the way",
-                ("%s is coming to %s. They'll invite you to a group."):format(who, from),
+            local eta = etaLeft(ride)
+            local yards = ride.driverAt and HH.Yards(ride.driverAt, ride.from)
+            return eta and ("Your driver arrives " .. eta) or "Your driver is on the way",
+                ("%s is %scoming to %s. They'll invite you to a group."):format(who,
+                    yards and (yards .. " yd away, ") or "", from),
                 { "whisper", "payEarly", "cancel" }
         elseif ride.state == "arrived" then
             return "Your driver is here", "Get on their mount, or press Follow.", { "whisper", "payEarly", "cancel" }
         elseif ride.state == "riding" then
-            return "On your way", ("Heading to %s with %s."):format(to, who), { "whisper", "payEarly", "cancel" }
+            local eta = etaLeft(ride)
+            return eta and ("Arriving " .. eta) or "On your way", ("Heading to %s with %s."):format(to, who),
+                { "whisper", "payEarly", "cancel" }
         end
         return "You've arrived", ("Pay %s the %s fare. A tip is welcome."):format(who, HH.Money(ride.fare)),
             { "pay", "finish" }
@@ -120,13 +140,16 @@ local function layout(ride)
     if ride.state == "offered" then
         return "Waiting for the rider", ("Waiting for %s to confirm..."):format(who), { "cancel" }
     elseif ride.state == "assigned" then
-        return "Pick up " .. who, ("Head to %s."):format(from), { "invite", "toPickup", "arrived", "cancel" }
+        local away = HH.Away(ride.from)
+        return "Pick up " .. who, ("Head to %s%s."):format(from, away and (": " .. away) or ""),
+            { "invite", "toPickup", "arrived", "cancel" }
     elseif ride.state == "arrived" then
         return "Waiting for " .. who, "They get on your mount or follow you.", { "invite", "whisper", "riding",
             "cancel" }
     elseif ride.state == "riding" then
-        return "Drive to the destination", ("Take %s to %s."):format(who, to), { "toDestination", "whisper",
-            "dropped", "cancel" }
+        local away = HH.Away(ride.to)
+        return "Drive to the destination", ("Take %s to %s%s."):format(who, to, away and (": " .. away) or ""),
+            { "toDestination", "whisper", "dropped", "cancel" }
     end
     return "Collect the fare", ("%s has paid %s of %s."):format(who, HH.Money(ride.paid), HH.Money(ride.fare)),
         { "whisper", "finish" }
@@ -274,7 +297,7 @@ local function create(isMain)
         follow:Hide()
     end
 
-    -- Count down the search once a second.
+    -- Once a second: the search countdown, the time until the driver's there, the yards left.
     local elapsed = 0
     card:SetScript("OnUpdate", function(_, dt)
         elapsed = elapsed + dt
@@ -282,8 +305,9 @@ local function create(isMain)
             elapsed = 0
             local seat = card.seat()
             local ride = seat and HH.Ride(seat)
-            if ride and ride.state == "searching" then
-                local _, line = layout(ride)
+            if ride then
+                local headline, line = layout(ride)
+                card.headline:SetText(headline)
                 card.line:SetText(line)
             end
         end
