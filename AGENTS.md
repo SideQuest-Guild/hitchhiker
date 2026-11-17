@@ -53,8 +53,19 @@ words; keep it current. `curseforge/description.md` is the README without Instal
   `P.VERSION`; old copies ignore messages of another version.
 - Text from other players goes through `HH.Clean` before it's shown or stored: it strips `|` (colour, texture and
   link escapes) and `~` (the field separator).
-- The Follow button is secure: change its attributes, position or visibility only out of combat.
+- The Follow button is secure: change its attributes, position or visibility only out of combat. Never anchor it
+  (or any secure frame) to another frame: the frame it hangs off becomes protected, and showing, hiding or
+  resizing that frame in a fight is then blocked (ADDON_ACTION_BLOCKED on `HitchhikerCard:SetShown()`, seen in
+  game). It sits on UIParent at the card's screen position instead.
 - Ratings and reports stay local on purpose. Shared reputation would be forgeable by anyone who joins the channel.
+- The fare floor (`R.MinFare`, from `HH.MinFare`) must come out the same on every copy: it uses only the
+  request's two places. Copies with different numbers disagree about which requests to hide, so change them only
+  with a new `P.VERSION`, like the wire format.
+- Polestar is GPL-3.0; Hitchhiker is MIT. Use Polestar only at runtime through `Polestar.Nav.API` (version 1:
+  `Estimate`, `Navigate`, `Cancel`, `Active`; Polestar's `Nav/Journey.lua`), with Polestar as an optional
+  dependency. Never copy its code or data, and never reach into the rest of the `Polestar` table: only `Nav.API`
+  is a contract. Its planner times walks at running speed, which is why `HH.Estimate` also tries the straight
+  line at your own speed and takes the quicker.
 
 ## The Forever client
 See `../addon/AGENTS.md` ("The Forever client") for where to check an API and the facts that bite. For this

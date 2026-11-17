@@ -6,6 +6,10 @@
 -- press or click, and only lets addons change such a button out of combat, so it updates after a fight. It shows
 -- only while you're a rider with a driver in your group.
 --
+-- The Follow button is never anchored to the card. A frame a secure button hangs off becomes protected itself, and
+-- then showing, hiding or resizing the card in a fight is blocked (ADDON_ACTION_BLOCKED). So the button sits on
+-- UIParent at the card's spot, placed again out of combat whenever the card changes or is dragged.
+--
 -- In developer mode a second card, for the test driver seat (Comm.lua), sits beside yours.
 
 local _, ns = ...
@@ -160,12 +164,22 @@ local function wantsFollow(card, ride)
         or ride.state == "arrived" or ride.state == "riding") and HH.PartyUnit(ride.partner) or nil
 end
 
--- The Follow button can only change out of combat; after a fight the next update catches up.
+-- The Follow button can only change out of combat; after a fight the next update catches up. It goes where the
+-- card keeps a row for it, by screen position (see the top of the file for why it isn't anchored to the card).
 local function updateFollow(card, ride)
     if not follow or InCombatLockdown() then
         return
     end
     local unit = card:IsShown() and wantsFollow(card, ride) or nil
+    local left, bottom = card:GetLeft(), card:GetBottom()
+    if unit and left and bottom then
+        local scale = card:GetEffectiveScale() / follow:GetEffectiveScale()
+        follow:ClearAllPoints()
+        follow:SetPoint("BOTTOMLEFT", UIParent, "BOTTOMLEFT", left * scale + 16,
+            bottom * scale + 14 + card.buttonHeight + 8)
+    else
+        unit = nil -- the card isn't laid out yet: no spot to put the button
+    end
     follow:SetAttribute("macrotext", unit and ("/follow " .. unit) or nil)
     follow:SetShown(unit ~= nil)
 end
@@ -245,7 +259,18 @@ local function create(isMain)
     W.Place(card, key, isMain and { "TOPLEFT", UIParent, "TOPLEFT", 80, -80 }
         or { "TOPLEFT", UIParent, "TOPLEFT", 80 + WIDTH + 16, -80 })
     W.Movable(card, key)
-    card.dragLocked = InCombatLockdown -- the Follow button hangs off it, and can't move in a fight
+    card.dragLocked = InCombatLockdown -- the Follow button can't follow it in a fight
+    card:HookScript("OnDragStart", function()
+        if follow and card.isMain and not InCombatLockdown() then
+            follow:Hide() -- back in place when the drag ends
+        end
+    end)
+    card:HookScript("OnDragStop", function()
+        if card.isMain then
+            local seat = card.seat()
+            updateFollow(card, seat and HH.Ride(seat))
+        end
+    end)
     card.buttonHeight = th.flat and 32 or 22
 
     card.headline = W.Label(card, "heading")
@@ -284,7 +309,7 @@ local function create(isMain)
         follow = CreateFrame("Button", "HitchhikerFollowButton", UIParent,
             th.flat and "SecureActionButtonTemplate" or "SecureActionButtonTemplate,UIPanelButtonTemplate")
         follow:SetSize(WIDTH - 32, card.buttonHeight)
-        follow:SetPoint("BOTTOMLEFT", card, "BOTTOMLEFT", 16, 14 + card.buttonHeight + 8)
+        follow:SetPoint("BOTTOMLEFT", UIParent, "BOTTOMLEFT", 0, 0) -- placed for real by updateFollow
         if th.flat then
             W.FlatButton(follow, "primary")
         end
