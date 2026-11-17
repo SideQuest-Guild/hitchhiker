@@ -6,20 +6,29 @@
 -- chat window so it stays invisible. Custom channels can be locked by whoever creates them first, so when the first
 -- name won't let us in, every copy moves on to the same next name.
 --
--- The actions the window calls (HH.Request, HH.Offer, HH.Advance, HH.Cancel, HH.Finish) live here too, so that
--- what they return is always sent and announced the same way.
+-- Seats: HH.state is yours. In developer mode (HH.Debug) a second one, HH.test, is the test driver: your own
+-- requests reach it and it can take them, so one client plays both sides of a ride. Its messages never leave the
+-- client; they go through the wire format and back (Protocol.lua) so the test exercises it.
+--
+-- The actions the window calls (HH.Request, HH.Offer, HH.Advance, HH.Cancel, HH.Finish, HH.Paid) live here, so
+-- that what they return is always sent and announced the same way. Each takes the seat last (default: yours).
 
 local _, ns = ...
 local HH = ns.HH
 local P, R = ns.Protocol, ns.Rides
 
 HH.CHANNELS = { "HitchhikerRides", "HitchhikerRides2", "HitchhikerRides3" }
+HH.TEST_KEY = "Test-Driver" -- the test driver's name, as your seat sees it
 local JOIN_DELAY = 8 -- seconds after login: let the game take General, Trade and the rest first
 local JOIN_CHECK = 3 -- seconds to wait before deciding a join failed
 local SEND_GAP = 0.25 -- seconds between our messages
+local LOOP_DELAY = 0.4 -- seconds a message between your two seats takes, like a real whisper
 local TICK = 5
+local LOG_MAX = 300
 
-HH.state = nil -- Rides.lua's state, made at login
+HH.state = nil -- your seat (Rides.lua state), made at login
+HH.test = nil -- the test driver's seat, in developer mode
+HH.log = {} -- developer mode: every message in and out, newest last
 local channel = { name = nil, index = nil, tries = 0 }
 local queue, sending = {}, false
 
@@ -28,17 +37,39 @@ function HH.Connected()
 end
 
 function HH.ChannelName()
-    return channel.name
+    return channel.name, channel.index
+end
+
+local function now()
+    return GetServerTime()
+end
+
+--- Developer mode's message log: `dir` is "in", "out" or "test", `text` the wire text.
+function HH.Log(dir, dist, who, text, note)
+    if not HH.Debug() then
+        return
+    end
+    local log = HH.log
+    if #log >= LOG_MAX then
+        table.remove(log, 1)
+    end
+    log[#log + 1] = { t = now(), dir = dir, dist = dist, who = who, text = text, note = note }
+    HH.Fire("Log")
 end
 
 ---------------------------------------------------------------------------
 -- Sending
 ---------------------------------------------------------------------------
 
+local RESULT = Enum and Enum.SendAddonMessageResult or {}
 local RETRY = {
-    [Enum and Enum.SendAddonMessageResult and Enum.SendAddonMessageResult.AddonMessageThrottle or 3] = true,
-    [Enum and Enum.SendAddonMessageResult and Enum.SendAddonMessageResult.ChannelThrottle or 8] = true,
+    [RESULT.AddonMessageThrottle or 3] = true,
+    [RESULT.ChannelThrottle or 8] = true,
 }
+local RESULT_NAME = {}
+for name, value in pairs(RESULT) do
+    RESULT_NAME[value] = name
+end
 
 local function sendOne(item)
     local text = P.Encode(item.msg)
@@ -54,6 +85,8 @@ local function sendOne(item)
     else
         ok, result = pcall(C_ChatInfo.SendAddonMessage, P.PREFIX, text, "WHISPER", item.to)
     end
+    HH.Log("out", item.to == "CHANNEL" and "CHANNEL" or "WHISPER", item.to, text,
+        ok and (RESULT_NAME[result] or tostring(result)) or ("error: " .. tostring(result)))
     if ok and RETRY[result] and (item.tries or 0) < 3 then
         item.tries = (item.tries or 0) + 1
         return false
@@ -75,9 +108,38 @@ local function pump()
     end
 end
 
-local function send(out)
+local apply
+
+-- A message between your two seats: encoded and decoded like a real one, delivered a moment later.
+local function loop(item, toSeat, sender, dist)
+    local text = P.Encode(item.msg)
+    local m = text and P.Decode(text)
+    HH.Log("test", dist, sender .. " > " .. (toSeat == HH.test and HH.TEST_KEY or "you"), text or "?")
+    if not m then
+        return
+    end
+    C_Timer.After(LOOP_DELAY, function()
+        if toSeat and (toSeat == HH.state or toSeat == HH.test) then
+            apply(toSeat, R.Receive(toSeat, sender, dist, m, now(), HH.db.blocked))
+        end
+    end)
+end
+
+local function send(seat, out)
+    local me = HH.state and HH.state.me
     for _, item in ipairs(out or {}) do
-        queue[#queue + 1] = item
+        if seat == HH.test then
+            if item.to == me then
+                loop(item, HH.state, HH.TEST_KEY, "WHISPER") -- the test driver only ever talks to you
+            end
+        elseif item.to == HH.TEST_KEY then
+            loop(item, HH.test, me, "WHISPER")
+        else
+            if item.to == "CHANNEL" and HH.test then
+                loop(item, HH.test, me, "CHANNEL") -- your request reaches your test driver too
+            end
+            queue[#queue + 1] = item
+        end
     end
     if not sending and queue[1] then
         sending = true
@@ -85,81 +147,129 @@ local function send(out)
     end
 end
 
--- Send what a Rides.lua call returned and tell the window what happened.
-local function apply(out, events)
-    send(out)
+-- Send what a Rides.lua call on `seat` returned, and tell the window what happened.
+apply = function(seat, out, events)
+    send(seat, out)
     for _, e in ipairs(events or {}) do
-        if e[1] == "ended" and e[2].matched and HH.Record then
-            HH.Record(e[2])
+        local ride = e[2]
+        if ride and (seat == HH.test or ride.partner == HH.TEST_KEY) then
+            ride.test = true
         end
-        HH.Fire("Ride", e[1], e[2])
+        if seat == HH.test and (e[1] == "request" or e[1] == "requestGone") then
+            ride.own = true -- an open request the test driver heard: your own
+        end
+        if e[1] == "ended" and ride.matched and HH.Record and seat == HH.state then
+            HH.Record(ride)
+        end
+        HH.Fire("Ride", e[1], ride, seat)
     end
     HH.Fire("Changed")
 end
 HH.Apply = apply
 
-local function now()
-    return GetServerTime()
-end
-
 ---------------------------------------------------------------------------
 -- Actions (the window's buttons). Each returns true, or false and a reason to show.
 ---------------------------------------------------------------------------
 
-local function act(out, events)
+local function act(seat, out, events)
     if not out then
         return false, events -- events is the reason here
     end
-    apply(out, events)
+    apply(seat, out, events)
     return true
+end
+
+local function seatOf(seat)
+    return seat or HH.state
 end
 
 --- Ask for a ride to `to` (a place) paying `fare` copper, picked up where you stand.
 function HH.Request(fare, to)
-    if not channel.index then
+    if not channel.index and not HH.test then
         return false, "Not connected to the ride channel yet."
     end
-    return act(R.Request(HH.state, {
+    return act(HH.state, R.Request(HH.state, {
         fare = fare, from = HH.Here(), to = to, faction = HH.Faction(), level = UnitLevel("player"),
     }, now()))
 end
 
-function HH.Offer(id)
-    return act(R.Offer(HH.state, id, { faction = HH.Faction(), level = UnitLevel("player") }, now()))
+function HH.Offer(id, seat)
+    seat = seatOf(seat)
+    return act(seat, R.Offer(seat, id, { faction = HH.Faction(), level = UnitLevel("player") }, now()))
 end
 
-function HH.Advance(state)
-    return act(R.Advance(HH.state, state, now()))
+function HH.Advance(state, seat)
+    seat = seatOf(seat)
+    return act(seat, R.Advance(seat, state, now()))
 end
 
-function HH.Cancel()
-    return act(R.Cancel(HH.state, now()))
+function HH.Cancel(seat)
+    seat = seatOf(seat)
+    return act(seat, R.Cancel(seat, now()))
 end
 
-function HH.Finish()
-    return act(R.Finish(HH.state, now()))
+function HH.Finish(seat)
+    seat = seatOf(seat)
+    return act(seat, R.Finish(seat, now()))
 end
 
-function HH.Paid(copper)
-    return act(R.Paid(HH.state, copper, now()))
+function HH.Paid(copper, seat)
+    seat = seatOf(seat)
+    return act(seat, R.Paid(seat, copper, now()))
 end
 
-function HH.Ride()
-    return HH.state and R.Active(HH.state)
+function HH.Ride(seat)
+    seat = seatOf(seat)
+    return seat and R.Active(seat)
 end
 
---- Open requests that pass your filters, newest first.
+--- Open requests for the Drive tab and the popup, newest first. Normally those that pass your filters; in developer
+-- mode every one, each with `filtered` saying what would hide it, and your own (for the test driver) with `own`.
 function HH.OpenRequests()
-    local list, settings = {}, HH.db.settings
+    local list, settings, debug = {}, HH.db.settings, HH.Debug()
     for _, req in pairs(HH.state and HH.state.open or {}) do
-        if R.Visible(req, settings, HH.Faction(), HH.db.blocked) then
+        local visible = R.Visible(req, settings, HH.Faction(), HH.db.blocked)
+        if visible or debug then
+            req.filtered = not visible and HH.WhyHidden(req) or nil
             list[#list + 1] = req
         end
+    end
+    for _, req in pairs(debug and HH.test and HH.test.open or {}) do
+        req.own = true
+        list[#list + 1] = req
     end
     table.sort(list, function(a, b)
         return a.seen > b.seen
     end)
     return list
+end
+
+--- Why your filters hide `req`: "blocked", "other faction" or "fare under your minimum".
+function HH.WhyHidden(req)
+    if HH.db.blocked[req.sender] then
+        return "blocked"
+    elseif not HH.db.settings.otherFaction and req.faction ~= HH.Faction() then
+        return "other faction"
+    end
+    return "fare under your minimum"
+end
+
+--- The seat a request is taken from: the test driver's for your own, yours otherwise.
+function HH.SeatFor(req)
+    return req.own and HH.test or HH.state
+end
+
+--- Developer mode on or off: the test driver seat comes and goes with it.
+function HH.UpdateTestSeat()
+    if HH.Debug() and HH.state then
+        HH.test = HH.test or R.New(HH.TEST_KEY)
+    elseif HH.test then
+        if R.Active(HH.test) then
+            apply(HH.test, R.Cancel(HH.test, now()))
+        end
+        HH.test = nil
+    end
+    HH.Fire("Changed")
 end
 
 ---------------------------------------------------------------------------
@@ -184,13 +294,15 @@ local function checkJoin()
     if type(index) == "number" and index > 0 then
         channel.index = index
         hideChannel(channel.name)
+        HH.Log("in", "CHANNEL", channel.name, "", "joined as channel " .. index)
         local ride = HH.Ride()
         if ride and ride.state == "searching" then
-            send({ { to = "CHANNEL", msg = R.RequestMessage(ride) } })
+            send(HH.state, { { to = "CHANNEL", msg = R.RequestMessage(ride) } })
         end
         HH.Fire("Changed")
         return
     end
+    HH.Log("in", "CHANNEL", channel.name, "", "couldn't join")
     channel.tries = channel.tries + 1
     if channel.tries < #HH.CHANNELS then
         join()
@@ -223,8 +335,12 @@ function handlers.PLAYER_LOGIN()
     HH.state = R.New(HH.UnitKey("player"))
     C_ChatInfo.RegisterAddonMessagePrefix(P.PREFIX)
     C_Timer.After(JOIN_DELAY, join)
+    C_Timer.After(JOIN_DELAY, HH.UpdateTestSeat) -- Battle.net answers BNGetInfo by then
     C_Timer.NewTicker(TICK, function()
-        apply(R.Tick(HH.state, now()))
+        apply(HH.state, R.Tick(HH.state, now()))
+        if HH.test then
+            apply(HH.test, R.Tick(HH.test, now()))
+        end
     end)
 end
 
@@ -233,15 +349,19 @@ function handlers.CHAT_MSG_ADDON(prefix, text, dist, sender)
         return
     end
     if dist == "CHANNEL" or dist == "WHISPER" then
-        local m = P.Decode(HH.Readable(text))
+        text = HH.Readable(text)
+        local m = P.Decode(text)
         local who = HH.Key(sender)
+        if who ~= HH.state.me then
+            HH.Log("in", dist, who or "?", text or "?", m and nil or "not understood")
+        end
         if m and who then
-            apply(R.Receive(HH.state, who, dist, m, now(), HH.db.blocked))
+            apply(HH.state, R.Receive(HH.state, who, dist, m, now(), HH.db.blocked))
         end
     end
 end
 
--- The channel's number changes when you join or leave others; keep ours current, and rejoin if we were dropped.
+-- The channel's number changes when you join or leave others; keep ours current.
 function handlers.CHANNEL_UI_UPDATE()
     if not channel.name then
         return

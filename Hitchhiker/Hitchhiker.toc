@@ -3,12 +3,16 @@
 ## Notes: Ask for a ride, or drive: riders ask, nearby drivers get a popup, and the rider pays the driver by trade.
 ## Author: SideQuest
 ## Version: @project-version@
-## IconTexture: Interface\Icons\Ability_Mount_RidingHorse
+## IconTexture: Interface\AddOns\Hitchhiker\Media\icon
 ## AddonCompartmentFunc: Hitchhiker_OnAddonCompartmentClick
 ## SavedVariables: HitchhikerDB
 ## X-License: MIT
 ## X-Website: https://github.com/SideQuest-Guild/hitchhiker
 
+Libs\LibStub\LibStub.lua
+Libs\CallbackHandler-1.0\CallbackHandler-1.0.lua
+Libs\LibDataBroker-1.1\LibDataBroker-1.1.lua
+Libs\LibDBIcon-1.0\LibDBIcon-1.0.lua
 Core.lua
 Protocol.lua
 Rides.lua
@@ -16,8 +20,10 @@ Location.lua
 Ledger.lua
 Comm.lua
 Trade.lua
+UI\Theme.lua
 UI\Widgets.lua
 UI\Popup.lua
 UI\Card.lua
 UI\Rate.lua
 UI\Window.lua
+UI\Minimap.lua

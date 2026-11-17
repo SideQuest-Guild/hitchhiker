@@ -30,7 +30,7 @@ function HH.Record(ride)
     while #history > HH.HISTORY do
         table.remove(history, 1)
     end
-    if ride.partner and ride.state == "done" then
+    if ride.partner and ride.state == "done" and not ride.test then
         local p = person(ride.partner)
         p.rides = p.rides + 1
         p.last = ride.ended

@@ -16,6 +16,7 @@ local client = {
     "UiMapPoint", "C_NameUtil", "Enum", "TradeFrame", "UIParent", "NUM_CHAT_WINDOWS", "UNKNOWNOBJECT",
     "ERR_TRADE_COMPLETE", "SOUNDKIT", "ACCEPT", "DECLINE", "date", "wipe", "geterrorhandler", "C_SuperTrack",
     "YES", "NO", "CLOSE", "UIErrorsFrame", "GameTooltip",
+    "BNGetInfo", "C_UI", "CreateFont", "Mixin", "BackdropTemplateMixin", "LibStub", "GetTime", -- dev mode, themes
 }
 
 read_globals = {
@@ -30,6 +31,8 @@ end
 
 -- The WoW client has no `os` or `io`.
 files["Hitchhiker/"] = { not_globals = { "os", "io" } }
+-- Third-party libraries, kept exactly as their authors ship them.
+exclude_files = { "Hitchhiker/Libs/" }
 -- The tests define the fake client.
 files["tests/"] = { globals = client }
 files["tests/"].globals[#client + 1] = "SlashCmdList"

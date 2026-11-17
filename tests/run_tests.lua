@@ -707,6 +707,47 @@ test("HH.Request sends a CHANNEL addon message with the channel index as the tar
     eq(sentAddon[1].prefix, P.PREFIX, "right prefix")
 end)
 
+test("developer mode: you drive your own request as the test driver, and nothing of it leaves the client", function()
+    freshDB()
+    assert(loadfile("Hitchhiker/Comm.lua"))("Hitchhiker", ns)
+    clock, timers, sentAddon = 24000, {}, {}
+    channelIndexes = { HitchhikerRides = 4 }
+    BNGetInfo = function() return 1, "BadMessages#1130" end -- a developer account (HH.DEVELOPERS)
+    HH.CommHandlers.PLAYER_LOGIN()
+    advance(11)
+    assert(HH.Debug(), "developer mode on for a developer account")
+    assert(HH.test, "the test driver seat exists")
+
+    eq(HH.Request(100, { text = "Test destination" }), true, "asked")
+    advance(1)
+    local own
+    for _, req in ipairs(HH.OpenRequests()) do
+        if req.own then
+            own = req
+        end
+    end
+    assert(own, "your own request is listed for the test driver")
+    eq(HH.Offer(own.id, HH.SeatFor(own)), true, "the test driver takes it")
+    advance(1)
+    eq(HH.Ride().partner, HH.TEST_KEY, "you're matched with the test driver")
+    eq(HH.Ride(HH.test).state, "assigned", "the test driver is assigned")
+    for _, step in ipairs({ "arrived", "riding", "dropped" }) do
+        eq(HH.Advance(step, HH.test), true, step)
+        advance(1)
+        eq(HH.Ride().state, step, "your seat follows: " .. step)
+    end
+    eq(HH.Pay(), true, "a test ride pays without a trade")
+    eq(HH.Ride(), nil, "your ride is done")
+    eq(HH.Ride(HH.test), nil, "the test driver's ride is done")
+    local rec = HH.db.history[#HH.db.history]
+    eq(rec.test, true, "kept in the history as a test")
+    eq(HH.db.people[HH.TEST_KEY] and HH.db.people[HH.TEST_KEY].rides or 0, 0, "not counted as a real ride")
+    for _, m in ipairs(sentAddon) do
+        eq(m.dist, "CHANNEL", "only the request itself went out; no whisper to the test driver")
+    end
+    BNGetInfo = nil
+end)
+
 ---------------------------------------------------------------------------
 -- Trade
 ---------------------------------------------------------------------------

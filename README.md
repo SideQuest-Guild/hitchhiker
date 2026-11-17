@@ -8,18 +8,19 @@ Hitchhiker is peer to peer. It never holds gold and takes no cut: the fare goes 
 
 ## Riding
 
-1. Open the window (`/hh`) on the **Ride** tab.
-2. **Destination:** type a place, or put a pin on the world map (ctrl-click) and press **Use map pin**. A pin gives
+1. Open the window (`/hh`, the minimap button, or the addon list on the minimap) on the **Ride** tab.
+2. **Where to:** type a place, or put a pin on the world map (ctrl-click) and press **Use map pin**. A pin gives
    your driver the game's waypoint arrow to it.
 3. **Fare:** what you'll pay, in gold (`25`, `2.5`, `1g 50s`, or `0` for a free ride). You can't ask for more
    than you have.
-4. **Ask for a ride.** Your pickup is where you stand. The request goes out for 10 minutes, repeated every 45
-   seconds so drivers who come on duty late still see it.
+4. **Ask for a ride** (**Request ride** in the Rideshare looks). Your pickup is where you stand. The request goes
+   out for 10 minutes, repeated every 45 seconds so drivers who come on duty late still see it.
 
 A **ride card** then shows what's happening, with the buttons for the next step:
 
 - **Matched:** a driver took it and is coming. They'll invite you to a group.
-- **At your pickup:** get on their mount (a two-seat mount), or press **Follow your driver**.
+- **At your pickup:** get on their mount (a two-seat mount), or press **Follow your driver**. That button only
+  shows while your driver is in your group.
 - **Riding:** on the way.
 - **Dropped off:** press **Pay**. Hitchhiker opens a trade with your driver and puts buttons over the trade
   window: **Fare**, **+10% tip** and **+20% tip** fill in the gold. You press the game's Trade button yourself.
@@ -29,8 +30,9 @@ toward the fare.
 
 ## Driving
 
-1. On the **Drive** tab, tick **I'm driving**. New requests pop up with **Accept** and **Decline**, with a sound
-   and a taskbar flash (you can turn those off).
+1. On the **Drive** tab, tick **I'm driving**. Each new request pops up with the fare, the rider, the pickup and
+   the destination, and 30 seconds to **Accept** (or decline), with a sound and a taskbar flash (you can turn
+   those off).
 2. Filters: requests from your own faction only (or tick **Show the other faction's requests too**), and an
    optional minimum fare.
 3. The list on the Drive tab shows every open request; **Take it** works there too. Hover a row for the details.
@@ -58,6 +60,16 @@ pile on a rating. When a request or offer comes from someone you've ridden with,
 them last time ("3 rides, 4.7 stars").
 
 The **History** tab lists your last 200 rides, with **Rate**, **Report**, **Copy log** and **Block**/**Unblock**.
+
+## Looks
+
+On the **Settings** tab, pick how Hitchhiker looks, then press **Reload to apply**:
+
+- **Classic:** the game's own frames and fonts.
+- **Rideshare:** like a rideshare app: white sheets, black type and buttons, a blue Accept on ride requests.
+- **Rideshare dark:** the same in dark mode.
+
+The Settings tab also hides or shows the minimap button. Left-click it for the window, right-click for Settings.
 
 ## Commands
 
@@ -87,6 +99,11 @@ The **History** tab lists your last 200 rides, with **Rate**, **Report**, **Copy
 
 Hitchhiker is free and stays free, with no paid features. If it got you somewhere, you can mail a tip in game to
 **Sir Escrow** (Alliance) or **Overlord Escrow** (Horde). Entirely optional; it changes nothing in the addon.
+
+## Credits
+
+The Rideshare looks use [Inter](https://rsms.me/inter/) by Rasmus Andersson (SIL Open Font License 1.1,
+`Hitchhiker/Media/Inter-LICENSE.txt`). The minimap button is LibDBIcon-1.0 with LibDataBroker-1.1.
 
 ## Install
 

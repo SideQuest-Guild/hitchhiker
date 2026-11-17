@@ -185,6 +185,50 @@ function HH.NewID()
 end
 
 ---------------------------------------------------------------------------
+-- Developer mode
+---------------------------------------------------------------------------
+
+-- Accounts that get the Debug tab, by a hash of the lower-cased BattleTag (so the tag itself isn't in the code).
+-- Developer mode only changes what this one client shows and lets it drive its own requests; it sends nothing
+-- other copies would treat differently, so editing this list gains nobody anything over other players.
+HH.DEVELOPERS = {
+    [3781056812] = true,
+}
+
+--- djb2 over the bytes of `text`, as a 32-bit number.
+function HH.Hash(text)
+    local h = 5381
+    for i = 1, #text do
+        h = (h * 33 + text:byte(i)) % 4294967296
+    end
+    return h
+end
+
+local devAccount -- nil: not checked yet
+
+--- True on a developer's Battle.net account (HH.DEVELOPERS).
+function HH.IsDev()
+    if devAccount == nil then
+        local tag = BNGetInfo and readable(select(2, BNGetInfo()))
+        if type(tag) ~= "string" or tag == "" then
+            return false -- Battle.net not connected yet: ask again later
+        end
+        devAccount = HH.DEVELOPERS[HH.Hash(tag:lower())] == true
+    end
+    return devAccount
+end
+
+--- Developer mode is on: every request shows, unfiltered, your own included, and you can drive your own ride as the
+-- test driver.
+function HH.Debug()
+    return HH.IsDev() and HH.db ~= nil and HH.db.settings.debug == true
+end
+
+HH.MEDIA = "Interface\\AddOns\\Hitchhiker\\Media\\"
+HH.ICON = HH.MEDIA .. "icon" -- the route tile: rounded corners, for the window and the ride card
+HH.ICON_SQUARE = HH.MEDIA .. "icon-square" -- the same, square, for round masks (minimap, portrait)
+
+---------------------------------------------------------------------------
 -- Saved data
 ---------------------------------------------------------------------------
 
@@ -193,6 +237,8 @@ HH.DEFAULTS = {
     sound = true, -- play a sound and flash the taskbar for a new request
     otherFaction = false, -- also show requests from the other faction
     minFare = 0, -- copper: hide requests that pay less
+    theme = "classic", -- Theme.lua; takes effect on the next reload
+    debug = true, -- developer mode, on developer accounts only (HH.IsDev)
     cardPoint = nil, -- where the ride card was dragged to
     windowPoint = nil,
 }
@@ -211,6 +257,7 @@ function HH.InitDB()
     db.blocked = type(db.blocked) == "table" and db.blocked or {} -- key -> { at = time, reason = text }
     db.people = type(db.people) == "table" and db.people or {} -- key -> { rides, stars, rated, reports }
     db.history = type(db.history) == "table" and db.history or {} -- newest last
+    db.minimap = type(db.minimap) == "table" and db.minimap or {} -- LibDBIcon's: hide, minimapPos
     HH.db = db
     return db
 end

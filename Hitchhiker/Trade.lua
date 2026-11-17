@@ -21,10 +21,16 @@ local function money(fn)
 end
 
 --- Open a trade with your ride partner. They have to be in your party or targeted, and close by.
+-- On a test ride (developer mode, you driving yourself) there's nobody to trade: both seats count the fare paid.
 function HH.Pay()
     local ride = HH.Ride()
     if not ride or not ride.partner then
         return false, "You have no ride."
+    end
+    if ride.test and HH.test then
+        HH.Paid(ride.fare, HH.state)
+        HH.Paid(ride.fare, HH.test)
+        return true
     end
     local unit = HH.PartyUnit(ride.partner)
     if not unit and UnitExists("target") and HH.UnitKey("target") == ride.partner then
@@ -44,30 +50,23 @@ function HH.WithTip(fare, percent)
 end
 
 local function makeBar()
-    bar = CreateFrame("Frame", nil, TradeFrame, "BackdropTemplate")
-    bar:SetSize(300, 54)
-    bar:SetPoint("TOP", TradeFrame, "BOTTOM", 0, -2)
-    bar:SetBackdrop({
-        bgFile = "Interface\\Tooltips\\UI-Tooltip-Background",
-        edgeFile = "Interface\\Tooltips\\UI-Tooltip-Border",
-        tile = true, tileSize = 16, edgeSize = 14,
-        insets = { left = 3, right = 3, top = 3, bottom = 3 },
-    })
-    bar:SetBackdropColor(0, 0, 0, 0.85)
-    bar.text = bar:CreateFontString(nil, "OVERLAY", "GameFontNormalSmall")
-    bar.text:SetPoint("TOP", 0, -7)
+    local W = ns.W
+    local flat = W.Flat()
+    bar = W.Panel(nil, TradeFrame, "card")
+    bar:SetSize(316, flat and 72 or 54)
+    bar:SetPoint("TOP", TradeFrame, "BOTTOM", 0, -4)
+    bar.text = W.Label(bar, "small", "CENTER")
+    bar.text:SetPoint("TOP", 0, flat and -10 or -7)
     bar.buttons = {}
     for i, percent in ipairs(HH.TIPS) do
-        local b = CreateFrame("Button", nil, bar, "UIPanelButtonTemplate")
-        b:SetSize(92, 22)
-        b:SetPoint("BOTTOMLEFT", 8 + (i - 1) * 96, 6)
-        b.percent = percent
-        b:SetScript("OnClick", function(self)
+        local b = W.Button(bar, "", 96, function(self)
             local ride = HH.Ride()
             if ride and C_TradeInfo and C_TradeInfo.SetTradeMoney then
                 C_TradeInfo.SetTradeMoney(HH.WithTip(ride.fare, self.percent))
             end
-        end)
+        end, percent == 0 and "primary" or "secondary")
+        b:SetPoint("BOTTOMLEFT", 8 + (i - 1) * 100, flat and 10 or 6)
+        b.percent = percent
         bar.buttons[i] = b
     end
 end
@@ -87,7 +86,8 @@ local function showBar(ride)
         b:SetText(b.percent == 0 and ("Fare " .. HH.Money(amount)) or ("+" .. b.percent .. "% tip"))
         b:SetShown(rider)
     end
-    bar:SetHeight(rider and 54 or 24)
+    local flat = ns.W.Flat()
+    bar:SetHeight(rider and (flat and 72 or 54) or (flat and 32 or 24))
     bar:Show()
 end
 

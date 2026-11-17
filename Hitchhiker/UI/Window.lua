@@ -1,24 +1,31 @@
 -- Hitchhiker/UI/Window.lua
--- The main window (/hitchhiker, /hh, or the addon compartment): three tabs.
---   Ride     ask for a ride: where to, and the fare you'll pay the driver by trade at the end.
---   Drive    turn driving on, filter what pops up, and take any open request from the list.
---   History  past rides: rate, report, copy the log, block or unblock.
+-- The main window (/hh, the minimap button, or the addon compartment), in tabs:
+--   Ride      ask for a ride: where to, and the fare you'll pay the driver by trade at the end.
+--   Drive     turn driving on, filter what pops up, and take any open request from the list.
+--   History   past rides: rate, report, copy the log, block or unblock.
+--   Settings  the look (theme) and the minimap button.
+--   Debug     developer accounts only: developer mode, the test ride, and every message in and out.
 -- The ride itself runs on the ride card (Card.lua).
 
 local _, ns = ...
-local HH, W = ns.HH, ns.W
+local HH, W, T = ns.HH, ns.W, ns.Theme
 
-local WIDTH, HEIGHT = 560, 420
-local ROW = 24
-local MAX_ROWS = 11
-
-local window, tab
+local ROW = 26
+local window, tab, pickTab
+local pages, updaters, tabNames = {}, {}, {}
 local dest -- the destination picked with "Use map pin" (a place), while the box still shows its text
 local requestRows, historyRows = {}, {}
 local selected -- the history ride picked
 
-local function money(text)
-    return HH.ParseMoney(text)
+local function size()
+    if W.Flat() then
+        return 620, 520
+    end
+    return 580, 450
+end
+
+local function contentWidth()
+    return (size()) - 40
 end
 
 ---------------------------------------------------------------------------
@@ -26,29 +33,42 @@ end
 ---------------------------------------------------------------------------
 
 local function buildRide(page)
-    local intro = W.Label(page, "GameFontHighlight")
-    intro:SetPoint("TOPLEFT", 4, -4)
-    intro:SetWidth(WIDTH - 50)
-    intro:SetText("Ask for a ride. Hitchhiker drivers get a popup, and the first to take it comes to you. You pay "
-        .. "the driver yourself, by trade, when you get there.")
+    local flat, width = W.Flat(), contentWidth()
 
-    local pickupLabel = W.Label(page, "GameFontNormal")
-    pickupLabel:SetPoint("TOPLEFT", 4, -54)
+    local intro = W.Label(page, flat and "heading" or "body")
+    intro:SetPoint("TOPLEFT", 0, 0)
+    intro:SetWidth(width)
+    intro:SetText(flat and "Where to?" or ("Ask for a ride. Hitchhiker drivers get a popup, and the first to take it "
+        .. "comes to you. You pay the driver yourself, by trade, when you get there."))
+
+    -- The route: your pickup (dot) and where to (square).
+    local box = W.Inset(page)
+    box:SetPoint("TOPLEFT", 0, flat and -28 or -44)
+    box:SetSize(width, flat and 104 or 84)
+    local th = W.Theme()
+    local c = flat and th.text or { 1, 0.82, 0 }
+    local dot = W.Icon(box, "dot", 10, c)
+    dot:SetPoint("TOPLEFT", 16, flat and -22 or -18)
+    local pickupLabel = W.Label(box, "muted")
+    pickupLabel:SetPoint("LEFT", dot, "RIGHT", 12, 0)
     pickupLabel:SetText("Pickup")
-    page.pickup = W.Label(page, "GameFontHighlight")
-    page.pickup:SetPoint("LEFT", pickupLabel, "LEFT", 110, 0)
-
-    local toLabel = W.Label(page, "GameFontNormal")
-    toLabel:SetPoint("TOPLEFT", 4, -86)
-    toLabel:SetText("Destination")
-    page.to = W.EditBox(page, 240)
-    page.to:SetPoint("LEFT", toLabel, "LEFT", 116, 0)
-    page.to:SetScript("OnTextChanged", function(self, user)
+    page.pickup = W.Label(box, "body")
+    page.pickup:SetPoint("LEFT", pickupLabel, "LEFT", 70, 0)
+    local square = W.Icon(box, "square", 12, c)
+    square:SetPoint("TOPLEFT", 15, flat and -68 or -54)
+    local line = box:CreateTexture(nil, "ARTWORK")
+    line:SetColorTexture(c[1], c[2], c[3], 0.5)
+    line:SetWidth(1)
+    line:SetPoint("TOP", dot, "BOTTOM", 0, -3)
+    line:SetPoint("BOTTOM", square, "TOP", 0, 3)
+    page.to = W.EditBox(box, width - 190, HH.MAX_TEXT, "Where to?")
+    page.to:SetPoint("LEFT", square, "RIGHT", flat and 10 or 18, 0)
+    page.to:HookScript("OnTextChanged", function(self, user) -- hooked: the placeholder hint uses it too
         if user and dest and self:GetText() ~= dest.text then
             dest = nil -- typed over the pin: a place by name only
         end
     end)
-    local pin = W.Button(page, "Use map pin", 110, function()
+    local pin = W.Button(box, "Use map pin", 120, function()
         local p = HH.Pin()
         if not p then
             W.Result(false, "Ctrl-click the world map to place a pin first.")
@@ -58,26 +78,27 @@ local function buildRide(page)
         page.to:SetText(p.text)
     end)
     pin:SetPoint("LEFT", page.to, "RIGHT", 8, 0)
-    local toHint = W.Label(page, "GameFontDisableSmall")
-    toHint:SetPoint("TOPLEFT", page.to, "BOTTOMLEFT", -4, -4)
-    toHint:SetText("A place name, or a map pin so your driver gets an arrow to it.")
 
-    local fareLabel = W.Label(page, "GameFontNormal")
-    fareLabel:SetPoint("TOPLEFT", 4, -142)
+    local hint = W.Label(page, "muted")
+    hint:SetPoint("TOPLEFT", box, "BOTTOMLEFT", 2, -6)
+    hint:SetText("A place name, or ctrl-click the world map and use the pin, so your driver gets an arrow to it.")
+
+    local fareLabel = W.Label(page, "heading")
+    fareLabel:SetPoint("TOPLEFT", box, "BOTTOMLEFT", 0, flat and -40 or -36)
     fareLabel:SetText("Fare")
-    page.fare = W.EditBox(page, 90, 12)
-    page.fare:SetPoint("LEFT", fareLabel, "LEFT", 116, 0)
-    local fareHint = W.Label(page, "GameFontDisableSmall")
-    fareHint:SetPoint("LEFT", page.fare, "RIGHT", 10, 0)
-    fareHint:SetText("in gold, like 25 or 2.5 or 1g 50s. Free rides are fine too: 0.")
+    page.fare = W.EditBox(page, 120, 12, "25")
+    page.fare:SetPoint("LEFT", fareLabel, "LEFT", 60, 0)
+    local fareHint = W.Label(page, "muted")
+    fareHint:SetPoint("LEFT", page.fare, "RIGHT", 12, 0)
+    fareHint:SetText("gold: 25, 2.5 or 1g 50s. 0 for a free ride.")
 
-    page.ask = W.Button(page, "Ask for a ride", 140, function()
+    page.ask = W.Button(page, flat and "Request ride" or "Ask for a ride", flat and width or 160, function()
         local to = dest or { text = HH.Clean(page.to:GetText()) }
         if to.text == "" then
             W.Result(false, "Where to?")
             return
         end
-        local fare = money(page.fare:GetText())
+        local fare = HH.ParseMoney(page.fare:GetText() ~= "" and page.fare:GetText() or nil)
         if not fare then
             W.Result(false, "The fare isn't an amount of gold.")
             return
@@ -89,28 +110,31 @@ local function buildRide(page)
         if W.Result(HH.Request(fare, to)) then
             window:Hide()
         end
-    end)
-    page.ask:SetPoint("TOPLEFT", 120, -184)
+    end, "primary")
+    if flat then
+        page.ask:SetHeight(48)
+    end
+    page.ask:SetPoint("TOPLEFT", fareLabel, "BOTTOMLEFT", 0, flat and -26 or -20)
 
-    page.busy = W.Label(page, "GameFontNormal")
-    page.busy:SetPoint("LEFT", page.ask, "RIGHT", 12, 0)
+    page.busy = W.Label(page, "body")
+    page.busy:SetPoint("TOPLEFT", page.ask, "BOTTOMLEFT", 0, -10)
 
-    local how = W.Label(page, "GameFontDisableSmall")
-    how:SetPoint("BOTTOMLEFT", 4, 4)
-    how:SetWidth(WIDTH - 50)
-    how:SetText("How a ride goes: your driver invites you to a group and comes to you. Get on their mount, or press "
-        .. "Follow on the ride card. When you're there, press Pay: Hitchhiker opens a trade and fills in the fare, "
-        .. "or the fare and a tip. Then rate the ride. Hitchhiker never holds anyone's gold.")
+    local how = W.Label(page, "muted")
+    how:SetPoint("BOTTOMLEFT", 0, 0)
+    how:SetWidth(width)
+    how:SetText("Your driver invites you to a group and comes to you. Get on their mount, or press Follow on the "
+        .. "ride card. When you're there, press Pay: Hitchhiker opens a trade and fills in the fare, or the fare "
+        .. "and a tip. Hitchhiker never holds anyone's gold.")
 end
 
-local function updateRide(page)
+updaters.Ride = function(page)
     page.pickup:SetText(HH.Here().text)
     local ride = HH.Ride()
-    page.ask:SetEnabled(ride == nil and HH.Connected())
+    page.ask:SetEnabled(ride == nil and (HH.Connected() or HH.test ~= nil))
     if ride then
         page.busy:SetText("You have a ride going: see the ride card.")
     elseif not HH.Connected() then
-        page.busy:SetText(W.RED .. "Not on the ride channel yet.|r")
+        page.busy:SetText(W.Color("negative", "Not on the ride channel yet."))
     else
         page.busy:SetText("")
     end
@@ -122,30 +146,40 @@ end
 
 local function requestRow(parent, i)
     local r = CreateFrame("Frame", nil, parent)
-    r:SetHeight(ROW)
-    r:SetPoint("TOPLEFT", 0, -(i - 1) * ROW)
+    r:SetHeight(ROW + 8)
+    r:SetPoint("TOPLEFT", 0, -(i - 1) * (ROW + 10))
     r:SetPoint("RIGHT", parent, "RIGHT", 0, 0)
-    r.text = W.Label(r, "GameFontHighlightSmall")
-    r.text:SetPoint("LEFT", 6, 0)
-    r.text:SetPoint("RIGHT", -84, 0)
+    r.fare = W.Label(r, "heading")
+    r.fare:SetPoint("LEFT", 8, 0)
+    r.fare:SetWidth(90)
+    r.text = W.Label(r, "small")
+    r.text:SetPoint("LEFT", 104, 0)
+    r.text:SetPoint("RIGHT", -96, 0)
     r.text:SetWordWrap(false)
-    r.take = W.Button(r, "Take it", 74, function(self)
-        W.Result(HH.Offer(self.id))
-    end)
+    r.take = W.Button(r, "Take it", 84, function(self)
+        local req = self:GetParent().req
+        if req then
+            W.Result(HH.Offer(req.id, HH.SeatFor(req)))
+        end
+    end, "go")
     r.take:SetPoint("RIGHT", -4, 0)
     r:EnableMouse(true)
     r:SetScript("OnEnter", function(self)
-        if not self.req then
+        local req = self.req
+        if not req then
             return
         end
         GameTooltip:SetOwner(self, "ANCHOR_RIGHT")
-        GameTooltip:AddLine(HH.Display(self.req.sender))
-        GameTooltip:AddLine("From: " .. HH.Where(self.req.from), 1, 1, 1)
-        GameTooltip:AddLine("To: " .. HH.Where(self.req.to), 1, 1, 1)
-        GameTooltip:AddLine("Fare: " .. HH.Money(self.req.fare), 1, 1, 1)
-        local rep = HH.Reputation(self.req.sender)
+        GameTooltip:AddLine(HH.Display(req.sender))
+        GameTooltip:AddLine("From: " .. HH.Where(req.from), 1, 1, 1)
+        GameTooltip:AddLine("To: " .. HH.Where(req.to), 1, 1, 1)
+        GameTooltip:AddLine("Fare: " .. HH.Money(req.fare), 1, 1, 1)
+        local rep = HH.Reputation(req.sender)
         if rep then
             GameTooltip:AddLine("You and them: " .. rep, 0.7, 0.7, 0.7)
+        end
+        if req.filtered then
+            GameTooltip:AddLine("Your filters hide this: " .. req.filtered, 1, 0.4, 0.4)
         end
         GameTooltip:Show()
     end)
@@ -156,6 +190,8 @@ local function requestRow(parent, i)
 end
 
 local function buildDrive(page)
+    local flat = W.Flat()
+    local gap = flat and 32 or 24
     local driving = W.Check(page, "I'm driving: pop up new ride requests", "driving", function(on)
         if on then
             HH.ShowWaitingRequests()
@@ -163,52 +199,58 @@ local function buildDrive(page)
     end)
     driving:SetPoint("TOPLEFT", 0, 0)
     local sound = W.Check(page, "Sound and taskbar flash for a new request", "sound")
-    sound:SetPoint("TOPLEFT", 0, -24)
+    sound:SetPoint("TOPLEFT", 0, -gap)
     local other = W.Check(page, "Show the other faction's requests too", "otherFaction")
-    other:SetPoint("TOPLEFT", 0, -48)
+    other:SetPoint("TOPLEFT", 0, -gap * 2)
 
-    local minLabel = W.Label(page, "GameFontHighlight")
-    minLabel:SetPoint("TOPLEFT", 6, -82)
+    local minLabel = W.Label(page, "body")
+    minLabel:SetPoint("TOPLEFT", 4, -gap * 3 - 14)
     minLabel:SetText("Only fares of at least")
-    page.min = W.EditBox(page, 70, 12)
-    page.min:SetPoint("LEFT", minLabel, "RIGHT", 10, 0)
-    page.min:SetScript("OnEditFocusLost", function(self)
-        HH.db.settings.minFare = money(self:GetText()) or 0
+    page.min = W.EditBox(page, 90, 12, "any")
+    page.min:SetPoint("LEFT", minLabel, "RIGHT", 12, 0)
+    page.min:HookScript("OnEditFocusLost", function(self)
+        HH.db.settings.minFare = HH.ParseMoney(self:GetText()) or 0
         self:SetText(HH.db.settings.minFare > 0 and HH.Money(HH.db.settings.minFare) or "")
         HH.Fire("Changed")
     end)
-    local minHint = W.Label(page, "GameFontDisableSmall")
-    minHint:SetPoint("LEFT", page.min, "RIGHT", 8, 0)
-    minHint:SetText("(empty: any fare)")
 
-    local inset = CreateFrame("Frame", nil, page, "InsetFrameTemplate")
-    inset:SetPoint("TOPLEFT", 0, -110)
+    local inset = W.Inset(page)
+    inset:SetPoint("TOPLEFT", 0, -gap * 3 - 40)
     inset:SetPoint("BOTTOMRIGHT", 0, 0)
     page.list = CreateFrame("Frame", nil, inset)
-    page.list:SetPoint("TOPLEFT", 4, -4)
-    page.list:SetPoint("BOTTOMRIGHT", -4, 4)
-    page.empty = W.Label(inset, "GameFontDisable", "CENTER")
+    page.list:SetPoint("TOPLEFT", 6, -6)
+    page.list:SetPoint("BOTTOMRIGHT", -6, 6)
+    page.empty = W.Label(inset, "muted", "CENTER")
     page.empty:SetPoint("CENTER")
 end
 
-local function updateDrive(page)
+updaters.Drive = function(page)
     if not page.min:HasFocus() then
         local m = HH.db.settings.minFare or 0
         page.min:SetText(m > 0 and HH.Money(m) or "")
     end
     local list = HH.OpenRequests()
-    local busy = HH.Ride() ~= nil
-    local shown = math.min(#list, 8)
+    local shown = math.min(#list, 7)
     for i = 1, shown do
         local r = requestRows[i] or requestRow(page.list, i)
         requestRows[i] = r
         local req = list[i]
         r.req = req
-        r.take.id = req.id
-        r.take:SetEnabled(not busy)
-        local other = req.faction == HH.Faction() and "" or (W.RED .. " (other faction)|r")
-        r.text:SetText(("%s%s|r  %s: %s to %s%s  %s%s ago|r"):format(W.GOLD, HH.Money(req.fare),
-            HH.Display(req.sender), req.from.text, req.to.text, other, W.GREY, HH.Ago(GetServerTime() - req.seen)))
+        r.take:SetEnabled(not HH.Ride(HH.SeatFor(req)))
+        r.fare:SetText(HH.Money(req.fare))
+        local tags = {}
+        if req.own then
+            tags[#tags + 1] = W.Color("accent", "you (test)")
+        end
+        if req.faction ~= HH.Faction() then
+            tags[#tags + 1] = W.Color("negative", "other faction")
+        end
+        if req.filtered then
+            tags[#tags + 1] = W.Color("negative", "hidden: " .. req.filtered)
+        end
+        r.text:SetText(("%s  %s to %s  %s%s"):format(HH.Display(req.sender), req.from.text, req.to.text,
+            W.Color("muted", HH.Ago(GetServerTime() - req.seen) .. " ago"),
+            #tags > 0 and ("  " .. table.concat(tags, "  ")) or ""))
         r:Show()
     end
     for i = shown + 1, #requestRows do
@@ -235,17 +277,19 @@ local function historyRow(parent, i)
     r:SetPoint("RIGHT", parent, "RIGHT", 0, 0)
     r.sel = r:CreateTexture(nil, "BACKGROUND")
     r.sel:SetAllPoints()
-    r.sel:SetColorTexture(1, 0.82, 0, 0.18)
+    local th = W.Theme()
+    local sc = th.flat and th.divider or { 1, 0.82, 0 }
+    r.sel:SetColorTexture(sc[1], sc[2], sc[3], th.flat and 1 or 0.18)
     r.sel:Hide()
     local hl = r:CreateTexture(nil, "HIGHLIGHT")
     hl:SetAllPoints()
-    hl:SetColorTexture(1, 1, 1, 0.08)
-    r.text = W.Label(r, "GameFontHighlightSmall")
-    r.text:SetPoint("LEFT", 6, 0)
+    hl:SetColorTexture(0.5, 0.5, 0.5, 0.12)
+    r.text = W.Label(r, "small")
+    r.text:SetPoint("LEFT", 8, 0)
     r.text:SetPoint("RIGHT", -96, 0)
     r.text:SetWordWrap(false)
-    r.stars = W.Label(r, "GameFontHighlightSmall", "RIGHT")
-    r.stars:SetPoint("RIGHT", -6, 0)
+    r.stars = W.Label(r, "small", "RIGHT")
+    r.stars:SetPoint("RIGHT", -8, 0)
     r:SetScript("OnClick", function(self)
         selected = self.ride
         ns.UpdateWindow()
@@ -254,52 +298,54 @@ local function historyRow(parent, i)
 end
 
 local function buildHistory(page)
-    local inset = CreateFrame("Frame", nil, page, "InsetFrameTemplate")
+    local flat = W.Flat()
+    local inset = W.Inset(page)
     inset:SetPoint("TOPLEFT", 0, 0)
-    inset:SetPoint("BOTTOMRIGHT", 0, 32)
+    inset:SetPoint("BOTTOMRIGHT", 0, flat and 44 or 32)
     local scroll = CreateFrame("ScrollFrame", nil, inset, "UIPanelScrollFrameTemplate")
-    scroll:SetPoint("TOPLEFT", 4, -4)
-    scroll:SetPoint("BOTTOMRIGHT", -26, 4)
+    scroll:SetPoint("TOPLEFT", 6, -6)
+    scroll:SetPoint("BOTTOMRIGHT", -28, 6)
     page.list = CreateFrame("Frame", nil, scroll)
-    page.list:SetSize(WIDTH - 70, ROW * MAX_ROWS)
+    page.list:SetSize(contentWidth() - 40, ROW)
     scroll:SetScrollChild(page.list)
-    page.empty = W.Label(inset, "GameFontDisable", "CENTER")
+    page.empty = W.Label(inset, "muted", "CENTER")
     page.empty:SetPoint("CENTER")
     page.empty:SetText("Your rides show here once you've had one.")
 
-    page.rate = W.Button(page, "Rate", 80, function()
+    page.rate = W.Button(page, "Rate", 90, function()
         HH.OpenRate(selected)
     end)
     page.rate:SetPoint("BOTTOMLEFT", 0, 2)
-    page.report = W.Button(page, "Report", 80, function()
+    page.report = W.Button(page, "Report", 90, function()
         HH.OpenReport(selected)
-    end)
-    page.report:SetPoint("LEFT", page.rate, "RIGHT", 4, 0)
-    page.log = W.Button(page, "Copy log", 90, function()
+    end, "danger")
+    page.report:SetPoint("LEFT", page.rate, "RIGHT", 6, 0)
+    page.log = W.Button(page, "Copy log", 100, function()
         HH.ShowLog(selected)
     end)
-    page.log:SetPoint("LEFT", page.report, "RIGHT", 4, 0)
-    page.block = W.Button(page, "Block", 90, function()
+    page.log:SetPoint("LEFT", page.report, "RIGHT", 6, 0)
+    page.block = W.Button(page, "Block", 100, function()
         if HH.IsBlocked(selected.partner) then
             HH.Unblock(selected.partner)
         else
             HH.Block(selected.partner, "Blocked from history")
         end
     end)
-    page.block:SetPoint("LEFT", page.log, "RIGHT", 4, 0)
+    page.block:SetPoint("LEFT", page.log, "RIGHT", 6, 0)
 end
 
 local function historyText(ride)
     local seat = ride.role == "rider" and "Rode with" or "Drove"
-    local outcome = ride.state == "done" and "" or (W.GREY .. " (" .. (ride.reason == "expired" and "expired"
-        or "cancelled") .. ")|r")
+    local outcome = ride.state == "done" and "" or W.Color("muted", " (" .. (ride.reason == "expired" and "expired"
+        or "cancelled") .. ")")
     local paid = (ride.paid or 0) > 0 and HH.Money(ride.paid) or "unpaid"
-    local flag = HH.IsBlocked(ride.partner) and (W.RED .. " blocked|r") or ""
-    return ("%s%s|r  %s %s to %s  %s%s%s"):format(W.GREY, date("%b %d", ride.ended or ride.created), seat,
-        HH.Display(ride.partner), ride.to and ride.to.text or "?", paid, outcome, flag)
+    local flag = HH.IsBlocked(ride.partner) and W.Color("negative", " blocked") or ""
+    local test = ride.test and W.Color("accent", " test") or ""
+    return ("%s  %s %s to %s  %s%s%s%s"):format(W.Color("muted", date("%b %d", ride.ended or ride.created)), seat,
+        HH.Display(ride.partner), ride.to and ride.to.text or "?", paid, outcome, flag, test)
 end
 
-local function updateHistory(page)
+updaters.History = function(page)
     local history = HH.db.history
     local n = #history
     page.list:SetHeight(math.max(1, n) * ROW)
@@ -326,30 +372,170 @@ local function updateHistory(page)
 end
 
 ---------------------------------------------------------------------------
+-- Settings tab
+---------------------------------------------------------------------------
+
+local function buildSettings(page)
+    local heading = W.Label(page, "heading")
+    heading:SetPoint("TOPLEFT", 0, 0)
+    heading:SetText("Theme")
+    page.themes = {}
+    for i, key in ipairs(T.ORDER) do
+        local info = T.THEMES[key]
+        local r = W.Radio(page, info.name)
+        r:SetPoint("TOPLEFT", 4, -24 - (i - 1) * 44)
+        r.label:SetFontObject(T.Font("body"))
+        local about = W.Label(page, "muted")
+        about:SetPoint("TOPLEFT", r.label, "BOTTOMLEFT", 0, -3)
+        about:SetText(info.about)
+        r.key = key
+        r:SetScript("OnClick", function()
+            HH.db.settings.theme = key
+            ns.UpdateWindow()
+        end)
+        page.themes[i] = r
+    end
+    local y = -24 - #T.ORDER * 44 - 6
+    page.reload = W.Button(page, "Reload to apply", 160, function()
+        C_UI.Reload()
+    end, "primary")
+    page.reload:SetPoint("TOPLEFT", 0, y)
+    page.pending = W.Label(page, "muted")
+    page.pending:SetPoint("LEFT", page.reload, "RIGHT", 12, 0)
+
+    local mm = W.Label(page, "heading")
+    mm:SetPoint("TOPLEFT", 0, y - 56)
+    mm:SetText("Minimap")
+    local minimap = W.Check(page, "Show the minimap button", {
+        get = function()
+            return not HH.db.minimap.hide
+        end,
+        set = function(v)
+            if HH.SetMinimapShown then
+                HH.SetMinimapShown(v)
+            end
+        end,
+    })
+    minimap:SetPoint("TOPLEFT", 0, y - 80)
+end
+
+updaters.Settings = function(page)
+    local picked = HH.db.settings.theme
+    for _, r in ipairs(page.themes) do
+        r:SetChecked(r.key == picked)
+    end
+    local inUse = T.Current() == T.THEMES[picked]
+    page.reload:SetShown(not inUse)
+    page.pending:SetText(inUse and "" or "The new look shows after a reload.")
+end
+
+---------------------------------------------------------------------------
+-- Debug tab (developer accounts)
+---------------------------------------------------------------------------
+
+local function seatText(seat)
+    if not seat then
+        return "off"
+    end
+    local ride = HH.Ride(seat)
+    local open = 0
+    for _ in pairs(seat.open) do
+        open = open + 1
+    end
+    return (ride and (ride.role .. " " .. ride.state .. " " .. ride.id) or "no ride") .. ", " .. open .. " open"
+end
+
+local function logText()
+    local lines = {}
+    for i = #HH.log, 1, -1 do
+        local e = HH.log[i]
+        lines[#lines + 1] = ("%s %-4s %-7s %s  %s%s"):format(date("%H:%M:%S", e.t), e.dir, e.dist or "",
+            tostring(e.who or ""), e.text or "", e.note and ("  [" .. e.note .. "]") or "")
+    end
+    return table.concat(lines, "\n")
+end
+
+local function buildDebug(page)
+    local debug = W.Check(page, "Developer mode: see every request, take your own as the test driver", "debug",
+        function()
+            HH.UpdateTestSeat()
+        end)
+    debug:SetPoint("TOPLEFT", 0, 0)
+    page.info = W.Label(page, "small")
+    page.info:SetPoint("TOPLEFT", 0, -34)
+    page.info:SetWidth(contentWidth())
+
+    local ask = W.Button(page, "Ask a test ride", 140, function()
+        local to = HH.Pin() or { text = "Test destination" }
+        W.Result(HH.Request(100, to)) -- 1 silver, so the ride waits for Pay like a real one
+    end, "primary")
+    ask:SetPoint("TOPLEFT", 0, -82)
+    local clear = W.Button(page, "Clear log", 100, function()
+        wipe(HH.log)
+        ns.UpdateWindow()
+    end)
+    clear:SetPoint("LEFT", ask, "RIGHT", 8, 0)
+    local hint = W.Label(page, "muted")
+    hint:SetPoint("LEFT", clear, "RIGHT", 12, 0)
+    hint:SetText("Then take it on the Drive tab or the popup.")
+
+    local box = W.Inset(page)
+    box:SetPoint("TOPLEFT", 0, -122)
+    box:SetPoint("BOTTOMRIGHT", 0, 0)
+    local scroll = CreateFrame("ScrollFrame", nil, box, "UIPanelScrollFrameTemplate")
+    scroll:SetPoint("TOPLEFT", 8, -8)
+    scroll:SetPoint("BOTTOMRIGHT", -28, 8)
+    local edit = CreateFrame("EditBox", nil, scroll)
+    edit:SetMultiLine(true)
+    edit:SetFontObject(T.Font("small"))
+    edit:SetWidth(contentWidth() - 50)
+    edit:SetAutoFocus(false)
+    edit:SetScript("OnEscapePressed", edit.ClearFocus)
+    scroll:SetScrollChild(edit)
+    page.log = edit
+end
+
+updaters.Debug = function(page)
+    local name, index = HH.ChannelName()
+    page.info:SetText(("Channel: %s%s.  You: %s.  Test driver: %s."):format(name or "none",
+        index and (" (#" .. index .. ")") or " (not joined)", seatText(HH.state), seatText(HH.test)))
+    if not page.log:HasFocus() then
+        page.log:SetText(logText())
+    end
+end
+
+---------------------------------------------------------------------------
 -- Window
 ---------------------------------------------------------------------------
 
-local pages = {}
-local builders = { buildRide, buildDrive, buildHistory }
-local updaters = { updateRide, updateDrive, updateHistory }
-local TAB_NAMES = { "Ride", "Drive", "History" }
+local BUILDERS = { Ride = buildRide, Drive = buildDrive, History = buildHistory, Settings = buildSettings,
+    Debug = buildDebug }
 
 function ns.UpdateWindow()
     if not window or not window:IsShown() then
         return
     end
-    updaters[tab](pages[tab])
-    local status = HH.Connected() and (W.GREEN .. "On the ride channel|r") or (W.RED .. "Not on the ride channel|r")
+    local name = tabNames[tab]
+    updaters[name](pages[tab])
+    local status = HH.Connected() and W.Color("positive", "On the ride channel")
+        or W.Color("negative", "Not on the ride channel")
     local blocked = 0
     for _ in pairs(HH.db.blocked) do
         blocked = blocked + 1
     end
-    window.status:SetText(status .. (blocked > 0 and ("  ·  " .. blocked .. " blocked") or ""))
+    local parts = { status }
+    if blocked > 0 then
+        parts[#parts + 1] = blocked .. " blocked"
+    end
+    if HH.Debug() then
+        parts[#parts + 1] = W.Color("accent", "developer mode")
+    end
+    window.status:SetText(table.concat(parts, "  \194\183  "))
 end
 
 local function selectTab(i)
     tab = i
-    PanelTemplates_SetTab(window, i)
+    pickTab(i)
     for j, page in ipairs(pages) do
         page:SetShown(j == i)
     end
@@ -357,47 +543,23 @@ local function selectTab(i)
 end
 
 local function create()
-    window = CreateFrame("Frame", "HitchhikerWindow", UIParent, "PortraitFrameTemplate")
-    window:SetSize(WIDTH, HEIGHT)
-    window:SetFrameStrata("HIGH")
-    window:SetToplevel(true)
-    window:EnableMouse(true)
-    window:Hide()
-    window:SetTitle("Hitchhiker")
-    if window.SetPortraitToAsset then
-        window:SetPortraitToAsset(W.ICON)
-    end
+    local width, height = size()
+    window = W.Window("HitchhikerWindow", "Hitchhiker", width, height)
     W.Place(window, "windowPoint", { "CENTER", UIParent, "CENTER", 0, 40 })
-    W.Movable(window, "windowPoint", window.TitleContainer or window)
-    table.insert(UISpecialFrames, "HitchhikerWindow")
+    W.Movable(window, "windowPoint", window.header)
 
-    for i, name in ipairs(TAB_NAMES) do
-        local page = CreateFrame("Frame", nil, window)
-        page:SetPoint("TOPLEFT", 18, -66)
-        page:SetPoint("BOTTOMRIGHT", -18, 34)
-        page:Hide()
-        builders[i](page)
-        pages[i] = page
-
-        local t = CreateFrame("Button", "HitchhikerWindowTab" .. i, window, "PanelTabButtonTemplate")
-        t:SetID(i)
-        t:SetText(name)
-        if i == 1 then
-            t:SetPoint("TOPLEFT", window, "BOTTOMLEFT", 12, 2)
-        else
-            t:SetPoint("LEFT", _G["HitchhikerWindowTab" .. (i - 1)], "RIGHT", -16, 0)
-        end
-        t:SetScript("OnClick", function()
-            selectTab(i)
-        end)
-        if PanelTemplates_TabResize then
-            PanelTemplates_TabResize(t, 0)
-        end
+    tabNames = { "Ride", "Drive", "History", "Settings" }
+    if HH.IsDev() then
+        tabNames[#tabNames + 1] = "Debug"
     end
-    PanelTemplates_SetNumTabs(window, #TAB_NAMES)
-
-    window.status = W.Label(window, "GameFontHighlightSmall")
-    window.status:SetPoint("BOTTOMLEFT", 18, 12)
+    for i, name in ipairs(tabNames) do
+        local page = CreateFrame("Frame", nil, window.content)
+        page:SetAllPoints()
+        page:Hide()
+        BUILDERS[name](page)
+        pages[i] = page
+    end
+    pickTab = W.Tabs(window, tabNames, selectTab)
 
     -- The pickup and the request ages move while the window is up.
     local elapsed = 0
@@ -412,7 +574,7 @@ local function create()
     selectTab(1)
 end
 
---- Open the window on a tab (1 Ride, 2 Drive, 3 History), or close it if it's up on that tab.
+--- Open the window on a tab (1 Ride, 2 Drive, 3 History, 4 Settings), or close it if it's up on that tab.
 function HH.Toggle(i)
     if not window then
         create()
@@ -427,10 +589,11 @@ function HH.Toggle(i)
 end
 
 HH.On("Changed", ns.UpdateWindow)
-
-function Hitchhiker_OnAddonCompartmentClick()
-    HH.Toggle()
-end
+HH.On("Log", function()
+    if window and window:IsShown() and tabNames[tab] == "Debug" then
+        ns.UpdateWindow()
+    end
+end)
 
 local HELP = {
     "/hh  open the window",

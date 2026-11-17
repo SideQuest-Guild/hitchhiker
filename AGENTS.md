@@ -9,9 +9,28 @@ words; keep it current. `curseforge/description.md` is the README without Instal
   - `Core.lua` helpers and saved data, `Protocol.lua` the wire format, `Rides.lua` the ride state machine,
     `Location.lua` places and waypoints, `Ledger.lua` history, ratings, reports, blocklist, `Comm.lua` the channel,
     whispers and the actions the UI calls, `Trade.lua` paying by trade. None of these draw frames.
-  - `UI/`: `Widgets.lua` builders, `Popup.lua` the driver's popup, `Card.lua` the ride card (with the secure Follow
-    button), `Rate.lua` rating/report/log, `Window.lua` the tabs and slash commands.
+  - `UI/`: `Theme.lua` the looks (Classic, Rideshare, Rideshare dark), `Widgets.lua` every builder in the theme in
+    use, `Popup.lua` the driver's request card, `Card.lua` the ride cards (with the secure Follow button),
+    `Rate.lua` rating/report/log, `Window.lua` the tabs and slash commands, `Minimap.lua` the LibDBIcon button.
+  - `Media/`: `icon.tga`/`icon-square.tga` (the route tile), shapes for the flat themes (`circle`, `ring`,
+    `square`, `star`, `shadow`), and Inter (OFL). `Libs/`: LibStub, CallbackHandler, LibDataBroker, LibDBIcon.
 - `tests/run_tests.lua` runs everything but `UI/` outside the game against a fake client.
+
+## Themes
+- Frames are built once, in the theme picked at load; changing it takes a reload (Settings tab).
+- Build UI only through `Widgets.lua` (`W.Button`, `W.Label` roles, `W.Surface`, ...), so every theme gets it.
+  Colours in text go through `W.Color(role, text)`, never fixed codes: gold on white is unreadable.
+- `SetScript` on a widget drops the hooks `Widgets.lua` put on it (placeholders, hover); use `HookScript`.
+- Names: the flat looks copy a rideshare app's look, not its name or logo. Keep "Uber" out of the addon and
+  its pages.
+
+## Developer mode
+- On for Battle.net accounts in `HH.DEVELOPERS` (a djb2 hash of the lower-cased BattleTag, `HH.Hash`), switchable
+  on the Debug tab. It adds the Debug tab (message log, channel, both seats, "Ask a test ride"), shows every
+  request unfiltered, and makes `HH.test`, a second seat: your own requests reach it and it can take them.
+- The test seat's messages never leave the client (`Comm.lua` `send`/`loop`), and a test ride pays without a
+  trade and doesn't count in anyone's stats. Keep it that way: developer mode must never change what other copies
+  receive.
 
 ## Working
 - Before you commit: `luajit tests/run_tests.lua` and `luacheck Hitchhiker tests`. CI runs the same.
