@@ -20,7 +20,15 @@
 
 local _, ns = ...
 local HH = ns.HH
-local P, R = ns.Protocol, ns.Rides
+local P, R, Net = ns.Protocol, ns.Rides, ns.Network
+
+-- Who to ignore: those you blocked and those an admin banned (Network.lua). Rides.lua reads it like a table.
+HH.Shunned = setmetatable({}, {
+    __index = function(_, key)
+        return HH.db and (HH.db.blocked[key] or (Net.IsBanned(key) and { banned = true })) or nil
+    end,
+})
+local NET_KINDS = { V = true, Y = true, K = true, B = true } -- Network.lua's messages, all on the channel
 
 HH.CHANNELS = { "HitchhikerRides", "HitchhikerRides2", "HitchhikerRides3" }
 HH.TEST_KEY = "Test-Driver" -- the test driver's name, as your seat sees it
@@ -126,7 +134,7 @@ local function loop(item, toSeat, sender, dist)
     end
     C_Timer.After(LOOP_DELAY, function()
         if toSeat and (toSeat == HH.state or toSeat == HH.test) then
-            apply(toSeat, R.Receive(toSeat, sender, dist, m, now(), HH.db.blocked))
+            apply(toSeat, R.Receive(toSeat, sender, dist, m, now(), HH.Shunned))
         end
     end)
 end
@@ -134,7 +142,13 @@ end
 local function send(seat, out)
     local me = HH.state and HH.state.me
     for _, item in ipairs(out or {}) do
-        if seat == HH.test then
+        if item.delay and item.delay > 0 then
+            local later = item.delay
+            item.delay = nil
+            C_Timer.After(later, function()
+                send(seat, { item })
+            end)
+        elseif seat == HH.test then
             if item.to == me then
                 loop(item, HH.state, HH.TEST_KEY, "WHISPER") -- the test driver only ever talks to you
             end
@@ -166,6 +180,12 @@ apply = function(seat, out, events)
         end
         if e[1] == "request" then
             ride.min = HH.MinFare(ride.from, ride.to) -- the trip's floor, as this copy works it out
+            if seat == HH.state then
+                send(seat, Net.Answer(ride.sender, now())) -- what you think of this rider, for the drivers
+            end
+        end
+        if e[1] == "assigned" and seat == HH.state and ride.role == "rider" and not ride.test then
+            send(seat, Net.Ask(ride.partner)) -- what everyone thinks of your driver
         end
         if e[1] == "ended" and ride.matched and HH.Record and seat == HH.state then
             HH.Record(ride)
@@ -198,6 +218,9 @@ function HH.Request(fare, to)
     if not channel.index and not HH.test then
         return false, "Not connected to the ride channel yet."
     end
+    if Net.IsBanned(HH.state.me) then
+        return false, "This character is banned from Hitchhiker."
+    end
     local from = HH.Here()
     if not from.map then
         return false, "The game won't say where you are here. Step outside and try again."
@@ -212,11 +235,32 @@ end
 
 function HH.Offer(id, seat)
     seat = seatOf(seat)
+    if seat == HH.state and Net.IsBanned(HH.state.me) then
+        return false, "This character is banned from Hitchhiker."
+    end
     local req = seat and seat.open[id]
     local eta = req and HH.Estimate(nil, req.from)
     return act(seat, R.Offer(seat, id, {
         faction = HH.Faction(), level = UnitLevel("player"), eta = eta, at = HH.Here(),
     }, now()))
+end
+
+--- Your stars and report for a finished ride, shared with every copy (Network.lua). Nothing for a test ride.
+function HH.ShareVote(ride)
+    if HH.state then
+        send(HH.state, Net.Share(ride, now(), HH.state.me))
+    end
+end
+
+--- Admins: ban or unban `who` for every copy.
+function HH.Ban(who, on)
+    return act(HH.state, Net.Ban(who, on, now(), HH.state.me))
+end
+
+--- Ask the channel what everyone thinks of `who`; answers come in over the next few seconds.
+function HH.AskAbout(who)
+    send(HH.state, Net.Ask(who))
+    return true
 end
 
 -- As driver, tell the rider how long until you're there (or, once they're aboard, at the destination): every
@@ -267,7 +311,7 @@ end
 function HH.OpenRequests()
     local list, settings, debug = {}, HH.db.settings, HH.Debug()
     for _, req in pairs(HH.state and HH.state.open or {}) do
-        local visible = R.Visible(req, settings, HH.Faction(), HH.db.blocked)
+        local visible = R.Visible(req, settings, HH.Faction(), HH.Shunned)
         if visible or debug then
             req.filtered = not visible and HH.WhyHidden(req) or nil
             list[#list + 1] = req
@@ -283,9 +327,11 @@ function HH.OpenRequests()
     return list
 end
 
---- Why your filters hide `req`: "blocked", "other faction" or "fare under your minimum".
+--- Why your filters hide `req`: "banned", "blocked", "other faction" or a fare under a minimum.
 function HH.WhyHidden(req)
-    if HH.db.blocked[req.sender] then
+    if Net.IsBanned(req.sender) then
+        return "banned"
+    elseif HH.db.blocked[req.sender] then
         return "blocked"
     elseif not HH.db.settings.otherFaction and req.faction ~= HH.Faction() then
         return "other faction"
@@ -374,6 +420,10 @@ local function checkJoin()
         if ride and ride.state == "searching" then
             send(HH.state, { { to = "CHANNEL", msg = R.RequestMessage(ride) } })
         end
+        if not channel.replayed then
+            channel.replayed = true
+            send(HH.state, Net.Replay(HH.state.me)) -- admins: every ban again, for copies that missed them
+        end
         HH.Fire("Changed")
         return
     end
@@ -436,6 +486,7 @@ end
 
 function handlers.PLAYER_LOGIN()
     HH.state = R.New(HH.UnitKey("player"))
+    Net.Prune(now())
     C_ChatInfo.RegisterAddonMessagePrefix(P.PREFIX)
     C_Timer.After(JOIN_DELAY, start)
     C_Timer.After(JOIN_DELAY, HH.UpdateTestSeat) -- Battle.net answers BNGetInfo by then
@@ -460,8 +511,12 @@ function handlers.CHAT_MSG_ADDON(prefix, text, dist, sender)
         if who ~= HH.state.me then
             HH.Log("in", dist, who or "?", text or "?", m and nil or "not understood")
         end
-        if m and who then
-            apply(HH.state, R.Receive(HH.state, who, dist, m, now(), HH.db.blocked))
+        if m and who and NET_KINDS[m.kind] then
+            if dist == "CHANNEL" and who ~= HH.state.me and R.Allow(HH.state, who, now()) then
+                send(HH.state, Net.Heard(who, m, now(), HH.state.me))
+            end
+        elseif m and who then
+            apply(HH.state, R.Receive(HH.state, who, dist, m, now(), HH.Shunned))
         end
     end
 end

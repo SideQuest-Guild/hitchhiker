@@ -20,6 +20,8 @@ Protocol.lua
 Rides.lua
 Location.lua
 Travel.lua
+Bans.lua
+Network.lua
 Ledger.lua
 Comm.lua
 Trade.lua

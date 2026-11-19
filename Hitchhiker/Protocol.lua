@@ -6,6 +6,13 @@
 --   On the ride channel, to every Hitchhiker user:
 --     R  request   id ~ fare ~ faction ~ level ~ from (map ~ x ~ y ~ text) ~ to (map ~ x ~ y ~ text)
 --     G  gone      id ~ reason              the request is taken, cancelled or expired
+--     V  vote      ride ~ who ~ role ~ stars ~ report ~ paid      the sender's say on `who` after ride `ride`:
+--                  `role` what `who` was (D driver, R rider), `stars` 0-5 (0: none), `report` 0-5 (0: none, else
+--                  the reason's number in HH.REPORTS), `paid` the copper the sender's copy saw change hands
+--     Y  deny      ride ~ who               the sender never had ride `ride` with `who`: drop `who`'s vote on them
+--     K  ask       who                      what does everyone think of `who`? Those who rode with them answer (V)
+--     B  ban       who ~ on ~ at            from an admin character (HH.ADMINS) only: `who` is banned (on 1) or
+--                                           not (on 0) as of server time `at`
 --   Whispered between one rider and one driver:
 --     O  offer     id ~ faction ~ level ~ eta ~ at (map ~ x ~ y ~ text)   a driver takes the request, from `at`,
 --                                                                         `eta` seconds from the pickup
@@ -28,7 +35,8 @@ local P = {}
 ns.Protocol = P
 
 P.PREFIX = "Hitchhiker"
-P.VERSION = "3" -- 3: the fare floor (Rides.MinFare) changed, so copies that work it out differently don't mix
+P.VERSION = "4" -- 4: shared ratings (V, Y, K) and admin bans (B)
+P.ROLES = { D = true, R = true }
 P.MAX_ETA = 6 * 3600
 P.MAX_BYTES = 255 -- the client's limit for one addon message
 
@@ -86,6 +94,14 @@ local function join(fields)
     return text
 end
 
+--- `who` when it's a player key a message may carry ("First-Surname"), else nil.
+function P.ValidWho(who)
+    if type(who) ~= "string" or #who < 2 or #who > 48 or who:find("[~|%c]") or who:find("^%s") then
+        return nil
+    end
+    return who
+end
+
 --- The wire text for message `m` ({ kind = "R", id = ..., ... }), or nil when it doesn't fit or is malformed.
 function P.Encode(m)
     local id = validID(m.id)
@@ -119,6 +135,24 @@ function P.Encode(m)
         f[#f + 1] = tostring(int(m.fare, 0, HH.MAX_FARE) or 0)
     elseif m.kind == "S" then
         f[#f + 1] = m.state or ""
+    elseif m.kind == "V" or m.kind == "Y" or m.kind == "K" or m.kind == "B" then
+        local who = P.ValidWho(m.who)
+        if not who then
+            return nil
+        end
+        f[#f + 1] = who
+        if m.kind == "V" then
+            if not P.ROLES[m.role] then
+                return nil
+            end
+            f[#f + 1] = m.role
+            f[#f + 1] = tostring(int(m.stars, 0, 5) or 0)
+            f[#f + 1] = tostring(int(m.report, 0, 5) or 0)
+            f[#f + 1] = tostring(int(m.paid, 0, HH.MAX_FARE * 2) or 0)
+        elseif m.kind == "B" then
+            f[#f + 1] = m.on and "1" or "0"
+            f[#f + 1] = tostring(int(m.at, 0) or 0)
+        end
     elseif m.kind ~= "D" then
         return nil
     end
@@ -172,6 +206,24 @@ function P.Decode(text)
         m.state = P.STATES[f[4]] and f[4] or nil
         if not m.state then
             return nil
+        end
+    elseif m.kind == "V" or m.kind == "Y" or m.kind == "K" or m.kind == "B" then
+        m.who = P.ValidWho(f[4])
+        if not m.who then
+            return nil
+        end
+        if m.kind == "V" then
+            m.role = P.ROLES[f[5]] and f[5] or nil
+            m.stars, m.report = int(f[6], 0, 5), int(f[7], 0, 5)
+            m.paid = int(f[8], 0, HH.MAX_FARE * 2) or 0
+            if not (m.role and m.stars and m.report) or (m.stars == 0 and m.report == 0) then
+                return nil -- a vote says something
+            end
+        elseif m.kind == "B" then
+            m.on, m.at = f[5] == "1", int(f[6], 0)
+            if not (f[5] == "1" or f[5] == "0") or not m.at then
+                return nil
+            end
         end
     elseif m.kind ~= "D" then
         return nil

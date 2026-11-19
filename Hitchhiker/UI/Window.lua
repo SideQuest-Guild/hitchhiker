@@ -5,6 +5,8 @@
 --   History   past rides: rate, report, copy the log, block or unblock.
 --   Settings  the look (theme), the driver's arrow and map line, and the minimap button.
 --   Debug     developer accounts only: developer mode, the test ride, and every message in and out.
+--   Admin     developer accounts and admin characters: every player's public rating, each report and payment as
+--             both sides' copies saw it, and bans (which only count from an admin character, HH.ADMINS).
 -- The ride itself runs on the ride card (Card.lua).
 
 local _, ns = ...
@@ -556,11 +558,193 @@ updaters.Debug = function(page)
 end
 
 ---------------------------------------------------------------------------
+-- Admin tab
+---------------------------------------------------------------------------
+
+local adminRows, adminPick = {}, nil -- adminPick: the player picked in the list (a key)
+local ADMIN_ROWS = 8
+
+local function adminRow(parent, i)
+    local r = CreateFrame("Button", nil, parent)
+    r:SetHeight(ROW - 4)
+    r:SetPoint("TOPLEFT", 0, -(i - 1) * (ROW - 4))
+    r:SetPoint("RIGHT", parent, "RIGHT", 0, 0)
+    r.sel = r:CreateTexture(nil, "BACKGROUND")
+    r.sel:SetAllPoints()
+    local th = W.Theme()
+    local sc = th.flat and th.divider or { 1, 0.82, 0 }
+    r.sel:SetColorTexture(sc[1], sc[2], sc[3], th.flat and 1 or 0.18)
+    r.sel:Hide()
+    local hl = r:CreateTexture(nil, "HIGHLIGHT")
+    hl:SetAllPoints()
+    hl:SetColorTexture(0.5, 0.5, 0.5, 0.12)
+    r.text = W.Label(r, "small")
+    r.text:SetPoint("LEFT", 8, 0)
+    r.text:SetPoint("RIGHT", -8, 0)
+    r.text:SetWordWrap(false)
+    r:SetScript("OnClick", function(self)
+        adminPick = self.who
+        ns.UpdateWindow()
+    end)
+    return r
+end
+
+-- One line per vote about the picked player: who said it, stars, report, and the gold each side's copy saw.
+local function adminDetail(entry)
+    if not entry then
+        return "Pick a player, or type a name above."
+    end
+    local s = entry.summary
+    local lines = { ("%s%s: %s from %d, %d %s"):format(HH.Display(entry.who), s.banned and "  (BANNED)" or "",
+        s.stars and ("%.1f stars"):format(s.stars) or "no stars", s.rated, s.reports,
+        s.reports == 1 and "report" or "reports"), "" }
+    for _, v in ipairs(entry.votes) do
+        local pay = HH.Money(v.paid)
+        if v.theirPaid then
+            pay = v.theirPaid == v.paid and ("both copies saw " .. pay)
+                or ("their copy saw %s, %s's saw %s: DIFFERENT"):format(pay, HH.Display(entry.who),
+                    HH.Money(v.theirPaid))
+        else
+            pay = "their copy saw " .. pay
+        end
+        lines[#lines + 1] = ("%s  %s (as %s), ride %s: %s%s; %s%s"):format(date("%b %d %H:%M", v.at),
+            HH.Display(v.voter), v.role == "D" and "rider" or "driver", v.ride,
+            v.stars > 0 and (v.stars .. " stars") or "no stars",
+            v.reason and (", reported: " .. v.reason) or "", pay,
+            v.denied and "  [doesn't count: denied or voter banned]" or "")
+    end
+    if #entry.votes == 0 then
+        lines[#lines + 1] = "Nobody you've heard has said anything about them."
+    end
+    return table.concat(lines, "\n")
+end
+
+local function buildAdmin(page)
+    local width = contentWidth()
+    page.who = W.EditBox(page, 180, 48, "First Surname")
+    page.who:SetPoint("TOPLEFT", 0, 0)
+    page.who:HookScript("OnEnterPressed", function(self)
+        local key = HH.Key(self:GetText())
+        if key then
+            adminPick = key
+            self:ClearFocus()
+            ns.UpdateWindow()
+        end
+    end)
+    local function picked()
+        local typed = HH.Key(page.who:GetText())
+        return typed or adminPick
+    end
+    page.ban = W.Button(page, "Ban", 70, function()
+        local who = picked()
+        if who then
+            W.Result(HH.Ban(who, true))
+        end
+    end, "danger")
+    page.ban:SetPoint("LEFT", page.who, "RIGHT", 8, 0)
+    page.unban = W.Button(page, "Unban", 76, function()
+        local who = picked()
+        if who then
+            W.Result(HH.Ban(who, false))
+        end
+    end)
+    page.unban:SetPoint("LEFT", page.ban, "RIGHT", 6, 0)
+    local ask = W.Button(page, "Ask about", 96, function()
+        local who = picked()
+        if who then
+            adminPick = who
+            HH.AskAbout(who)
+            HH.Print(("Asked the ride channel about %s; answers come in over a few seconds."):format(HH.Display(who)))
+        end
+    end)
+    ask:SetPoint("LEFT", page.unban, "RIGHT", 6, 0)
+    local copy = W.Button(page, "Copy ban list", 120, function()
+        page.copying = true
+        page.detail:SetText(ns.Network.BanListText())
+        page.detail:HighlightText()
+        page.detail:SetFocus()
+    end)
+    copy:SetPoint("LEFT", ask, "RIGHT", 6, 0)
+    page.status = W.Label(page, "muted")
+    page.status:SetPoint("TOPLEFT", page.who, "BOTTOMLEFT", 0, -8)
+    page.status:SetWidth(width)
+
+    local list = W.Inset(page)
+    list:SetPoint("TOPLEFT", 0, -62)
+    list:SetSize(width, ADMIN_ROWS * (ROW - 4) + 12)
+    page.list = CreateFrame("Frame", nil, list)
+    page.list:SetPoint("TOPLEFT", 6, -6)
+    page.list:SetPoint("BOTTOMRIGHT", -6, 6)
+    page.empty = W.Label(list, "muted", "CENTER")
+    page.empty:SetPoint("CENTER")
+    page.empty:SetText("Nothing heard yet: ratings come in as players rate rides and ask for them.")
+
+    local box = W.Inset(page)
+    box:SetPoint("TOPLEFT", list, "BOTTOMLEFT", 0, -8)
+    box:SetPoint("BOTTOMRIGHT", 0, 0)
+    local scroll = CreateFrame("ScrollFrame", nil, box, "UIPanelScrollFrameTemplate")
+    scroll:SetPoint("TOPLEFT", 8, -8)
+    scroll:SetPoint("BOTTOMRIGHT", -28, 8)
+    local edit = CreateFrame("EditBox", nil, scroll)
+    edit:SetMultiLine(true)
+    edit:SetFontObject(T.Font("small"))
+    edit:SetWidth(width - 50)
+    edit:SetAutoFocus(false)
+    edit:SetScript("OnEscapePressed", function(self)
+        self:ClearFocus()
+        page.copying = false
+    end)
+    scroll:SetScrollChild(edit)
+    page.detail = edit
+end
+
+updaters.Admin = function(page)
+    local admin = HH.IsAdmin()
+    page.ban:SetEnabled(admin)
+    page.unban:SetEnabled(admin)
+    page.status:SetText(admin and "You're on an admin character: bans you set go to every copy."
+        or W.Color("negative", "Bans only count from an admin character (Sir Escrow, Overlord Escrow, or your mains in "
+            .. "HH.ADMINS). You can still look."))
+    local players = ns.Network.Players()
+    local shown = math.min(#players, ADMIN_ROWS)
+    local pickedEntry
+    for _, entry in ipairs(players) do
+        if entry.who == adminPick then
+            pickedEntry = entry
+        end
+    end
+    if adminPick and not pickedEntry then
+        pickedEntry = { who = adminPick, summary = HH.PublicRating(adminPick), votes = {} }
+    end
+    for i = 1, shown do
+        local entry = players[i]
+        local r = adminRows[i] or adminRow(page.list, i)
+        adminRows[i] = r
+        r.who = entry.who
+        local s = entry.summary
+        r.text:SetText(("%s   %s   %s%s"):format(HH.Display(entry.who),
+            s.stars and ("%.1f stars (%d)"):format(s.stars, s.rated) or W.Color("muted", "no stars"),
+            s.reports > 0 and W.Color("negative", s.reports .. (s.reports == 1 and " report" or " reports"))
+                or W.Color("muted", "no reports"),
+            s.banned and ("   " .. W.Color("negative", "BANNED")) or ""))
+        r.sel:SetShown(entry.who == adminPick)
+        r:Show()
+    end
+    for i = shown + 1, #adminRows do
+        adminRows[i]:Hide()
+    end
+    page.empty:SetShown(#players == 0)
+    if not page.copying and not page.detail:HasFocus() then
+        page.detail:SetText(adminDetail(pickedEntry))
+    end
+end
+
+---------------------------------------------------------------------------
 -- Window
 ---------------------------------------------------------------------------
 
 local BUILDERS = { Ride = buildRide, Drive = buildDrive, History = buildHistory, Settings = buildSettings,
-    Debug = buildDebug }
+    Debug = buildDebug, Admin = buildAdmin }
 
 function ns.UpdateWindow()
     if not window or not window:IsShown() then
@@ -603,6 +787,9 @@ local function create()
     if HH.IsDev() then
         tabNames[#tabNames + 1] = "Debug"
     end
+    if HH.IsDev() or HH.IsAdmin() then
+        tabNames[#tabNames + 1] = "Admin"
+    end
     for i, name in ipairs(tabNames) do
         local page = CreateFrame("Frame", nil, window.content)
         page:SetAllPoints()
@@ -642,6 +829,11 @@ end
 HH.On("Changed", ns.UpdateWindow)
 HH.On("Log", function()
     if window and window:IsShown() and tabNames[tab] == "Debug" then
+        ns.UpdateWindow()
+    end
+end)
+HH.On("Network", function()
+    if window and window:IsShown() and tabNames[tab] == "Admin" then
         ns.UpdateWindow()
     end
 end)

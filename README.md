@@ -88,9 +88,30 @@ the ride's log to copy: who, where, every step with its time, and what was paid.
 Hitchhiker can't move gold back, because it never holds any. For a scam or harassment, also use the game's own
 Report (right-click their name).
 
-Your ratings, reports and blocklist are yours alone. Nothing is shared with other players, so nobody can fake or
-pile on a rating. When a request or offer comes from someone you've ridden with, you see what you thought of
-them last time ("3 rides, 4.7 stars").
+### Public ratings
+
+Like a rideshare app, every driver and rider has a public rating: **"4.8 stars from 23, 1 report"**. Drivers see
+the rider's rating on each request, and riders see their driver's once matched. It's made from everyone's stars
+and reports after their rides with that player, plus your own rides with them ("you: 3 rides, 5.0").
+
+- **One say per player:** each player counts once toward someone's rating (their newest ride with them), however
+  many times they rode together.
+- **Only real rides count:** every copy keeps a receipt of each ride it was in. A rating naming a ride you never
+  had with that player is publicly denied by your copy, and every copy drops it.
+- **Payments are checked from both sides:** each copy records the gold it saw change hands in the trade. When a
+  driver reports "didn't pay", the rider's copy's own record of that ride is right there to compare.
+- **Your block list and your notes stay yours.** Blocking someone hides them from you only.
+
+Hitchhiker has no server, so ratings travel between players' copies: when a player asks for a ride, those who've
+ridden with them answer with what they said. A copy that's been offline for a while catches up as it hears them.
+Someone with several paid accounts could still rate themselves; free trial accounts can't send addon messages, so
+they can't vote.
+
+### Bans
+
+Hitchhiker's admins can ban a player who scams or harasses people. A banned player's requests, offers and
+ratings are ignored by every copy, and their name shows **BANNED** to anyone who still sees it. Bans come from the
+admin characters only (the game vouches for who sent each message) and also ship with every update.
 
 The **History** tab lists your last 200 rides, with **Rate**, **Report**, **Copy log** and **Block**/**Unblock**.
 

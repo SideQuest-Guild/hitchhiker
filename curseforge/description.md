@@ -13,7 +13,7 @@ Hitchhiker is peer to peer. It never holds gold and takes no cut: the fare goes 
 - **Fair, distance-based fares:** 10 silver plus 1 silver per 200 yards. Riders can always offer more.
 - **Pay in one click:** **Pay** opens a trade with your driver, with **Fare**, **+10% tip** and **+20% tip** buttons.
 - **Follow your driver** with one button, shown only while your driver is in your group.
-- **Ratings, reports and a blocklist** that stay on your computer, plus a copyable log of every ride.
+- **Public ratings like a rideshare app:** "4.8 stars from 23, 1 report" on every request and every driver, built from everyone's rides with that player. Only real rides count, and both sides' copies record what was paid.
 - **Three looks:** Classic (the game's own frames), Rideshare (clean white, like a rideshare app) and Rideshare dark.
 - A minimap button, the addon compartment, and `/hh`.
 
@@ -51,8 +51,10 @@ Every copy of Hitchhiker works out the minimum the same way, so a request asking
 
 ## Safety
 
-- After every ride you rate it 1 to 5 stars, or **Report a problem**. A report blocks that player and gives you the ride's log to copy: who, where, every step with its time, and what was paid.
-- Your ratings, reports and blocklist are yours alone. Nothing is shared, so nobody can fake or pile on a rating.
+- After every ride you rate it 1 to 5 stars, or **Report a problem**. A report blocks that player for you and gives you the ride's log to copy: who, where, every step with its time, and what was paid.
+- Your stars and reports become part of that player's public rating. Each player counts once, and a rating naming a ride that never happened is denied by the rated player's own copy and dropped everywhere.
+- Each copy records the gold it saw change hands, so a "didn't pay" report can be checked against the other side's own record.
+- Hitchhiker's admins can ban scammers and harassers: a banned player's requests, offers and ratings are ignored by every copy.
 - Hitchhiker never moves gold by itself and can't take gold back. For a scam or harassment, also use the game's own Report.
 
 ## Good to know

@@ -194,6 +194,8 @@ assert(loadfile("Hitchhiker/Protocol.lua"))("Hitchhiker", ns)
 assert(loadfile("Hitchhiker/Rides.lua"))("Hitchhiker", ns)
 assert(loadfile("Hitchhiker/Location.lua"))("Hitchhiker", ns)
 assert(loadfile("Hitchhiker/Travel.lua"))("Hitchhiker", ns)
+assert(loadfile("Hitchhiker/Bans.lua"))("Hitchhiker", ns)
+assert(loadfile("Hitchhiker/Network.lua"))("Hitchhiker", ns)
 assert(loadfile("Hitchhiker/Ledger.lua"))("Hitchhiker", ns)
 assert(loadfile("Hitchhiker/Comm.lua"))("Hitchhiker", ns)
 assert(loadfile("Hitchhiker/Trade.lua"))("Hitchhiker", ns)
@@ -714,10 +716,11 @@ test("Rate replaces earlier stars and keeps the average right", function()
     local ride2 = { partner = "Partner-X", state = "done" }
     HH.Rate(ride1, 5)
     HH.Rate(ride2, 3)
-    eq(HH.Reputation("Partner-X"), "0 rides, 4.0 stars", "average of 5 and 3")
+    local p = HH.db.people["Partner-X"]
+    eq(p.stars / p.rated, 4, "average of 5 and 3")
 
     HH.Rate(ride1, 2) -- re-rating ride1 replaces its 5, not adds another rating
-    eq(HH.Reputation("Partner-X"), "0 rides, 2.5 stars", "average of 2 and 3")
+    eq(p.stars / p.rated, 2.5, "average of 2 and 3")
 end)
 
 test("Report blocks the partner", function()
@@ -964,6 +967,165 @@ test("developer mode: you drive your own request as the test driver, and nothing
         eq(m.dist, "CHANNEL", "only the request itself went out; no whisper to the test driver")
     end
     BNGetInfo, playerAt = nil, nil
+end)
+
+---------------------------------------------------------------------------
+-- Network: shared ratings, ride receipts, bans
+---------------------------------------------------------------------------
+
+local Net = ns.Network
+
+-- A fresh login on the ride channel; returns a function that plays a channel message from `sender`.
+local function netLogin(at)
+    freshDB()
+    assert(loadfile("Hitchhiker/Comm.lua"))("Hitchhiker", ns)
+    clock, timers, sentAddon = at, {}, {}
+    channelIndexes, joinGives = {}, { HitchhikerRides = 6 }
+    HH.CommHandlers.PLAYER_LOGIN()
+    advance(11)
+    sentAddon = {}
+    return function(sender, m)
+        HH.CommHandlers.CHAT_MSG_ADDON(P.PREFIX, assert(P.Encode(m)), "CHANNEL", sender)
+    end
+end
+
+local function vote(ride, who, role, stars, report, paid)
+    return { kind = "V", id = ride, who = who, role = role, stars = stars, report = report or 0, paid = paid or 0 }
+end
+
+local function sentKinds(kind)
+    local list = {}
+    for _, s in ipairs(sentAddon) do
+        local m = P.Decode(s.text)
+        if m and m.kind == kind then
+            list[#list + 1] = m
+        end
+    end
+    return list
+end
+
+test("votes heard on the channel make a public rating: one per voter, newest wins, none for yourself", function()
+    local hear = netLogin(30000)
+    hear("Ann-A", vote("r1", "Dee-D", "D", 5))
+    hear("Bob-B", vote("r2", "Dee-D", "D", 3, 2))
+    hear("Ann-A", vote("r3", "Dee-D", "D", 4)) -- Ann's newer ride with Dee replaces her first say
+    hear("Dee-D", vote("r4", "Dee-D", "D", 5)) -- Dee voting for herself counts for nothing
+    local s = HH.PublicRating("Dee-D")
+    eq(s.voters, 2, "two people")
+    eq(s.stars, 3.5, "Ann's 4 and Bob's 3")
+    eq(s.reports, 1, "Bob reported")
+    assert(HH.Reputation("Dee-D"):find("3.5 stars from 2, 1 report", 1, true), HH.Reputation("Dee-D"))
+end)
+
+test("a vote about you naming a ride you never had gets denied, and every copy drops it", function()
+    local hear = netLogin(31000)
+    local me = HH.state.me
+    HH.Record({ id = "real1", partner = "Ann-A", role = "rider", state = "done", matched = 1, ended = 1, paid = 900 })
+    hear("Ann-A", vote("real1", me, "R", 5)) -- a real ride: stands
+    hear("Troll-T", vote("fake1", me, "R", 1, 4)) -- never rode with Troll
+    local denials = sentKinds("Y")
+    eq(#denials, 1, "one denial went out")
+    eq(denials[1].id, "fake1", "naming the made-up ride")
+    eq(denials[1].who, "Troll-T", "and the voter")
+    local s = HH.PublicRating(me)
+    eq(s.voters, 1, "only Ann's vote counts")
+    eq(s.reports, 0, "Troll's report doesn't")
+    hear("Troll-T", vote("fake1", me, "R", 1, 4))
+    eq(#sentKinds("Y"), 1, "the same made-up vote is only denied once")
+
+    -- A third party's view: Dee denies Troll's vote about her, so it stops counting.
+    hear("Troll-T", vote("fake2", "Dee-D", "D", 1, 1))
+    eq(HH.PublicRating("Dee-D").reports, 1, "counted until denied")
+    hear("Dee-D", { kind = "Y", id = "fake2", who = "Troll-T" })
+    eq(HH.PublicRating("Dee-D").reports, 0, "dropped once Dee says the ride never happened")
+    hear("Mallory-M", { kind = "Y", id = "real1", who = "Ann-A" }) -- Mallory "denies" Ann's real vote about you
+    eq(HH.PublicRating(me).voters, 1, "only the player voted on can deny")
+end)
+
+test("rating a ride shares your vote with the gold you saw, and repeats it when they ask for a ride", function()
+    local hear = netLogin(32000)
+    local ride = { id = "ride7", partner = "Dee-D", role = "rider", state = "done", matched = 1, paid = 2400 }
+    HH.Record(ride)
+    HH.Rate(ride, 4)
+    local votes = sentKinds("V")
+    eq(#votes, 1, "your vote went out")
+    eq(votes[1].who, "Dee-D", "about your driver")
+    eq(votes[1].role, "D", "as a driver")
+    eq(votes[1].paid, 2400, "with the gold your copy saw change hands")
+
+    sentAddon = {}
+    hear("Dee-D", { kind = "R", id = "req1", fare = 2000, faction = "A", level = 20, from = GOLDSHIRE, to = TOWER })
+    advance(Net.ANSWER_DELAY + 1)
+    eq(#sentKinds("V"), 0, "not again so soon")
+    advance(Net.ANSWER_EVERY)
+    hear("Cat-C", { kind = "K", id = "0", who = "Dee-D" })
+    advance(Net.ANSWER_DELAY + 1)
+    eq(#sentKinds("V"), 1, "asked about later, your vote goes out again")
+    eq(HH.Rate({ id = "t1", partner = HH.TEST_KEY, role = "rider", matched = 1, test = true }, 5), nil)
+    eq(#sentKinds("V"), 1, "a test ride's rating stays home")
+end)
+
+test("both sides' copies of the gold for one ride can be compared", function()
+    local hear = netLogin(33000)
+    hear("Ann-A", vote("pay1", "Dee-D", "D", 5, 0, 2000)) -- Ann, the rider: paid 20s
+    hear("Dee-D", vote("pay1", "Ann-A", "R", 0, 2, 0)) -- Dee, the driver: "Rider didn't pay", saw nothing
+    local ann
+    for _, entry in ipairs(Net.Players()) do
+        if entry.who == "Ann-A" then
+            ann = entry
+        end
+    end
+    local v = assert(ann and ann.votes[1], "Dee's say on Ann is listed")
+    eq(v.reason, "Rider didn't pay", "the report's reason")
+    eq(v.paid, 0, "Dee's copy saw no gold")
+    eq(v.theirPaid, 2000, "Ann's copy says 20s: the two disagree")
+end)
+
+test("bans count only from admin characters, hide the player everywhere, and a newer unban lifts them", function()
+    local hear = netLogin(34000)
+    hear("Bad-B", vote("x0", "Cat-C", "D", 1, 4)) -- said before the ban
+    hear("Ann-A", { kind = "B", id = "0", who = "Bad-B", on = true, at = 100 })
+    eq(HH.IsBanned("Bad-B"), false, "a player who isn't an admin can't ban")
+    hear("Sir-Escrow", { kind = "B", id = "0", who = "Bad-B", on = true, at = 100 })
+    eq(HH.IsBanned("Bad-B"), true, "an admin can")
+    eq(HH.PublicRating("Cat-C").voters, 0, "what they said before the ban stops counting")
+
+    hear("Bad-B", { kind = "R", id = "badreq", fare = 9000, faction = "A", level = 9, from = GOLDSHIRE, to = TOWER })
+    eq(#HH.OpenRequests(), 0, "a banned player's request never shows")
+    hear("Bad-B", vote("x1", "Ann-A", "D", 1, 4))
+    eq(HH.PublicRating("Ann-A").voters, 0, "nor do their votes")
+    eq(HH.Reputation("Bad-B"):sub(1, 6), "BANNED", "and everyone sees why")
+
+    hear("Sir-Escrow", { kind = "B", id = "0", who = "Bad-B", on = false, at = 50 })
+    eq(HH.IsBanned("Bad-B"), true, "an older unban arriving late changes nothing")
+    hear("Overlord-Escrow", { kind = "B", id = "0", who = "Bad-B", on = false, at = 200 })
+    eq(HH.IsBanned("Bad-B"), false, "a newer unban lifts it")
+
+    HH.SHIPPED_BANS["Old-Scammer"] = 10
+    eq(HH.IsBanned("Old-Scammer"), true, "the list shipped with the addon counts without an admin online")
+    hear("Sir-Escrow", { kind = "B", id = "0", who = "Old-Scammer", on = false, at = 20 })
+    eq(HH.IsBanned("Old-Scammer"), false, "until an admin lifts it")
+    assert(not Net.BanListText():find("Old-Scammer", 1, true), "and the next list leaves them out")
+    HH.SHIPPED_BANS["Old-Scammer"] = nil
+end)
+
+test("a banned character can't ask for a ride, and an admin's ban goes out on the channel", function()
+    local hear = netLogin(35000)
+    local me = HH.state.me
+    hear("Sir-Escrow", { kind = "B", id = "0", who = me, on = true, at = 1 })
+    playerAt = { map = GOLDSHIRE.map, x = GOLDSHIRE.x, y = GOLDSHIRE.y }
+    local ok, why = HH.Request(5000, TOWER)
+    eq(ok, false, "refused")
+    assert(why:find("banned", 1, true), why)
+    playerAt = nil
+
+    eq(HH.Ban("Bad-B", true), false, "you aren't on an admin character")
+    HH.ADMINS[me] = true
+    eq(HH.Ban("Bad-B", true), true, "now you are")
+    local bans = sentKinds("B")
+    eq(#bans, 1, "the ban went out")
+    eq(bans[1].who, "Bad-B", "for that player")
+    HH.ADMINS[me] = nil
 end)
 
 ---------------------------------------------------------------------------

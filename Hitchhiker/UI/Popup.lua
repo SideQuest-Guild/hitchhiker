@@ -24,7 +24,7 @@ local function wanted(req)
         return true -- developer mode: everything, your own included
     end
     return HH.db.settings.driving and not HH.Ride()
-        and ns.Rides.Visible(req, HH.db.settings, HH.Faction(), HH.db.blocked)
+        and ns.Rides.Visible(req, HH.db.settings, HH.Faction(), HH.Shunned)
 end
 
 local showNext

@@ -14,8 +14,9 @@ ImageMagick's own SVG renderer drops gradients and dashed strokes.
 - `Hitchhiker/`: the addon. `Hitchhiker.toc` lists the files in load order.
   - `Core.lua` helpers and saved data, `Protocol.lua` the wire format, `Rides.lua` the ride state machine (and
     the fare floor, `R.MinFare`), `Location.lua` your place, map pin and the game's waypoint, `Travel.lua` yards,
-    speeds, travel times and the ride's goal, `Ledger.lua` history, ratings, reports, blocklist, `Comm.lua` the
-    channel, whispers and the actions the UI calls, `Trade.lua` paying by trade. None of these draw frames.
+    speeds, travel times and the ride's goal, `Bans.lua` the shipped ban list, `Network.lua` shared ratings, ride
+    receipts and admin bans, `Ledger.lua` history, your ratings, reports, blocklist, `Comm.lua` the channel,
+    whispers and the actions the UI calls, `Trade.lua` paying by trade. None of these draw frames.
   - `UI/`: `Theme.lua` the looks (Classic, Rideshare, Rideshare dark), `Widgets.lua` every builder in the theme in
     use, `Popup.lua` the driver's request card, `Card.lua` the ride cards (with the secure Follow button),
     `Nav.lua` the driver's arrow and the world-map overlay, `Rate.lua` rating/report/log, `Window.lua` the tabs
@@ -65,7 +66,12 @@ ImageMagick's own SVG renderer drops gradients and dashed strokes.
   (or any secure frame) to another frame: the frame it hangs off becomes protected, and showing, hiding or
   resizing that frame in a fight is then blocked (ADDON_ACTION_BLOCKED on `HitchhikerCard:SetShown()`, seen in
   game). It sits on UIParent at the card's screen position instead.
-- Ratings and reports stay local on purpose. Shared reputation would be forgeable by anyone who joins the channel.
+- Shared ratings (`Network.lua`): a copy only ever takes a vote as the sender's own say (the game vouches for
+  the sender) and never passes someone else's on, since that can't be checked. Keep it that way. A vote about you
+  naming a ride your receipts don't have gets a public denial (Y); only the player voted on may deny. Bans count
+  only from `HH.ADMINS` characters and from `Bans.lua`. Notes and your blocklist never leave the client.
+- The admin list is character names, because other copies can't see anyone's Battle.net account. A deleted
+  character's name can be taken by someone else, so keep `HH.ADMINS` to characters that stay.
 - The fare floor (`R.MinFare`, from `HH.MinFare`) must come out the same on every copy: it uses only the
   request's two places. Copies with different numbers disagree about which requests to hide, so change them only
   with a new `P.VERSION`, like the wire format.

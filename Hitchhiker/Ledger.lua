@@ -1,7 +1,7 @@
 -- Hitchhiker/Ledger.lua
 -- What you keep after a ride: the history, your star ratings of the people you rode with, the problems you
--- reported and your blocklist. All of it is yours alone: nothing here is sent to anyone, so nobody can fake it and
--- a rating is only ever your own experience with that player.
+-- reported and your blocklist. Your stars and reports are also shared with every copy (Network.lua), where they
+-- make up each player's public rating; your blocklist and your notes stay yours.
 --
 -- Hitchhiker holds no gold, so it can't refund anyone. A report records what went wrong, blocks the player (their
 -- requests and offers stop reaching you) and gives you the ride's log to paste into a ticket or a message.
@@ -35,6 +35,7 @@ function HH.Record(ride)
         p.rides = p.rides + 1
         p.last = ride.ended
     end
+    ns.Network.Receipt(ride) -- so your copy can tell a real vote about you from a made-up one
 end
 
 --- Rate the ride 1 to 5 stars; rating it again replaces your earlier stars.
@@ -48,6 +49,7 @@ function HH.Rate(ride, stars)
     end
     ride.stars = stars
     p.stars, p.rated = p.stars + stars, p.rated + 1
+    HH.ShareVote(ride)
     HH.Fire("Changed")
 end
 
@@ -59,6 +61,7 @@ function HH.Report(ride, reason, note)
     ride.report = { reason = reason, note = HH.Clean(note, 200), at = GetServerTime() }
     local p = person(ride.partner)
     p.reports = p.reports + 1
+    HH.ShareVote(ride)
     HH.Block(ride.partner, reason)
 end
 
@@ -76,20 +79,29 @@ function HH.IsBlocked(key)
     return HH.db.blocked[key] ~= nil
 end
 
---- What you know of `key` from your own rides: "3 rides, 4.7 stars, 1 report", or nil for a stranger.
+--- What's known of `key`: the public rating from everyone who rode with them ("4.8 stars from 23, 1 report"),
+-- then your own rides with them ("you: 3 rides, 5.0"). "Banned" first when an admin banned them. Nil for a stranger.
 function HH.Reputation(key)
+    local parts = {}
+    local s = HH.PublicRating(key)
+    if s.banned then
+        parts[#parts + 1] = "BANNED"
+    end
+    if s.stars then
+        parts[#parts + 1] = ("%.1f stars from %d"):format(s.stars, s.rated)
+    end
+    if s.reports > 0 then
+        parts[#parts + 1] = s.reports == 1 and "1 report" or (s.reports .. " reports")
+    end
     local p = HH.db.people[key]
-    if not p or (p.rides == 0 and p.rated == 0 and p.reports == 0) then
-        return nil
+    if p and (p.rides > 0 or p.rated > 0) then
+        local mine = p.rides == 1 and "you: 1 ride" or ("you: " .. p.rides .. " rides")
+        if p.rated > 0 then
+            mine = mine .. (", %.1f"):format(p.stars / p.rated)
+        end
+        parts[#parts + 1] = mine
     end
-    local parts = { p.rides == 1 and "1 ride" or (p.rides .. " rides") }
-    if p.rated > 0 then
-        parts[#parts + 1] = ("%.1f stars"):format(p.stars / p.rated)
-    end
-    if p.reports > 0 then
-        parts[#parts + 1] = p.reports == 1 and "1 report" or (p.reports .. " reports")
-    end
-    return table.concat(parts, ", ")
+    return #parts > 0 and table.concat(parts, ", ") or nil
 end
 
 local STATE_TEXT = {
