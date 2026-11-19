@@ -45,8 +45,10 @@ ImageMagick's own SVG renderer drops gradients and dashed strokes.
 - Commits are SSH-signed through the SSH agent (Secretive). If signing fails, ask the user to approve or unlock
   it; never turn signing off.
 - Commit subjects are Conventional Commits written as plain sentences; they become the CurseForge changelog.
-- Releases: as in `../quest-ping` (`git cliff --tag vX.Y.Z -o CHANGELOG.md`, signed tag, push). The release
-  workflow uploads to CurseForge once the `.toc` has an `X-Curse-Project-ID` and the repo has a `CF_API_KEY`.
+- Releases: as in `../quest-ping`: `git cliff --tag vX.Y.Z -o CHANGELOG.md`, commit "docs: changelog for vX.Y.Z",
+  signed annotated tag "Hitchhiker vX.Y.Z", push `main` and the tag. The release workflow uploads to CurseForge
+  (project 1817318, `X-Curse-Project-ID` in the `.toc`) with the repo's `CF_API_KEY` secret, then publishes the
+  GitHub release.
 - `AGENTS.md` is in the global gitignore; add it with `git add -f AGENTS.md`.
 
 ## Rules that bite
