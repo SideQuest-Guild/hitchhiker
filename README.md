@@ -6,6 +6,10 @@ yourself by trade when you arrive. Tips are welcome.
 
 Hitchhiker is peer to peer. It never holds gold and takes no cut: the fare goes straight from rider to driver.
 
+![Asking for a ride in the Rideshare dark look](curseforge/screenshots/ride-tab-dark.png)
+
+![Waiting for a driver, in the Classic look](curseforge/screenshots/finding-driver-classic.png)
+
 ## Riding
 
 1. Open the window (`/hh`, the minimap button, or the addon list on the minimap) on the **Ride** tab.
