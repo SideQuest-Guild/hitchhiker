@@ -2,7 +2,13 @@
 
 A World of Warcraft: Forever addon (Lua) for peer-to-peer rides: riders ask on a hidden channel, drivers get a
 popup, the first offer wins, the rider pays the driver by trade. `README.md` explains it to players in plain
-words; keep it current. `curseforge/description.md` is the README without Install and Develop.
+words; keep it current.
+
+`curseforge/` is the CurseForge page, written for that page (features first) rather than cut from the README:
+`summary.txt` (the one-line summary), `description.md`, and the logo, `icon.svg` with `icon-512.png`,
+`icon-400.png` and `icon-64.png`. When the README changes something a player would notice, change
+`description.md` too. Render the PNGs with WebKit (`qlmanage -t -s 1024 icon.svg`, then scale with `magick`):
+ImageMagick's own SVG renderer drops gradients and dashed strokes.
 
 ## Layout
 - `Hitchhiker/`: the addon. `Hitchhiker.toc` lists the files in load order.
