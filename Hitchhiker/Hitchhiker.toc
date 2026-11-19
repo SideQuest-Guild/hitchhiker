@@ -24,6 +24,7 @@ Bans.lua
 Network.lua
 Ledger.lua
 Comm.lua
+Sample.lua
 Trade.lua
 UI\Theme.lua
 UI\Widgets.lua

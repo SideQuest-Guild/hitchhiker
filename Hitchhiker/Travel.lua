@@ -255,10 +255,15 @@ function HH.Duration(seconds)
     return ("%d h %d min"):format(math.floor(seconds / 3600), math.floor(seconds % 3600 / 60))
 end
 
---- How far `p` is from you: "640 yd, 2 min" (or just the time when it's on another continent); nil when unknown.
+HH.HERE_YARDS = 10 -- this close counts as being there
+
+--- How far `p` is from you: "640 yd, 2 min" (or just the time when it's on another continent), "where you are"
+-- within HH.HERE_YARDS; nil when unknown.
 function HH.Away(p)
     local yards, secs = HH.Yards(nil, p), HH.Estimate(nil, p)
-    if yards and secs then
+    if yards and yards <= HH.HERE_YARDS then
+        return "where you are"
+    elseif yards and secs then
         return ("%d yd, %s"):format(yards, HH.Duration(secs))
     end
     return yards and ("%d yd"):format(yards) or secs and HH.Duration(secs) or nil

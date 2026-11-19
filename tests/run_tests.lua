@@ -198,6 +198,7 @@ assert(loadfile("Hitchhiker/Bans.lua"))("Hitchhiker", ns)
 assert(loadfile("Hitchhiker/Network.lua"))("Hitchhiker", ns)
 assert(loadfile("Hitchhiker/Ledger.lua"))("Hitchhiker", ns)
 assert(loadfile("Hitchhiker/Comm.lua"))("Hitchhiker", ns)
+assert(loadfile("Hitchhiker/Sample.lua"))("Hitchhiker", ns)
 assert(loadfile("Hitchhiker/Trade.lua"))("Hitchhiker", ns)
 local HH, P, R = ns.HH, ns.Protocol, ns.Rides
 
@@ -966,6 +967,87 @@ test("developer mode: you drive your own request as the test driver, and nothing
     for _, m in ipairs(sentAddon) do
         eq(m.dist, "CHANNEL", "only the request itself went out; no whisper to the test driver")
     end
+    BNGetInfo, playerAt = nil, nil
+end)
+
+test("developer mode: sample riders drive end to end on this client only, and Clear takes every trace away", function()
+    freshDB()
+    assert(loadfile("Hitchhiker/Comm.lua"))("Hitchhiker", ns)
+    clock, timers, sentAddon = 24500, {}, {}
+    channelIndexes, joinGives = {}, { HitchhikerRides = 4 }
+    BNGetInfo = function() return 1, "BadMessages#1130" end
+    HH.CommHandlers.PLAYER_LOGIN()
+    advance(11)
+    sentAddon = {}
+    playerAt = { map = 1429, x = 0.5, y = 0.5 }
+    local Sample, Net = ns.Sample, ns.Network
+    eq(Sample.Load(), true, "loaded")
+    advance(1)
+
+    local mira
+    for _, req in ipairs(HH.OpenRequests()) do
+        if req.sender == "Mira-Thistlewood" then
+            mira = req
+        end
+    end
+    assert(mira, "a sample rider's request reaches your Drive list")
+    eq(HH.SeatFor(mira), HH.state, "taken as yourself, like a real one")
+    assert((HH.Reputation(mira.sender) or ""):find("stars from 9", 1, true), "the rider has a public rating")
+    eq(HH.Offer(mira.id), true, "you take it")
+    advance(1)
+    eq(HH.Ride().partner, "Mira-Thistlewood", "matched with the sample rider")
+    for _, step in ipairs({ "arrived", "riding", "dropped" }) do
+        eq(HH.Advance(step), true, step)
+        advance(1)
+    end
+    advance(4) -- the rider pays at drop-off
+    eq(HH.Ride(), nil, "paid, so the ride is done")
+    local rec = HH.db.history[#HH.db.history]
+    eq(rec.partner, "Mira-Thistlewood", "in your history")
+    eq(rec.paid, rec.fare + 500, "the fare and the rider's tip")
+    eq(rec.sample, true, "marked as sample")
+
+    local check
+    for _, entry in ipairs(Net.Players()) do
+        for _, v in ipairs(entry.who == "Doran-Ashvale" and entry.votes or {}) do
+            if v.theirPaid then
+                check = v
+            end
+        end
+    end
+    assert(check, "the Admin tab gets a payment seen from both sides")
+    eq(check.paid .. "/" .. check.theirPaid, "1500/2500", "and they disagree")
+    eq(Sample.Load(), true, "loading again replaces it")
+    advance(1)
+
+    local set = Sample.Keys()
+    for _, m in ipairs(sentAddon) do
+        for key in pairs(set) do
+            assert(not m.text:find(key, 1, true), "a sample player went on the wire: " .. m.text)
+        end
+        assert(m.target == nil or not set[m.target], "a whisper to a sample player went out")
+    end
+    HH.ADMINS[HH.state.me] = true
+    eq(HH.Ban("Doran-Ashvale", true), false, "not even an admin bans a made-up player")
+    HH.ADMINS[HH.state.me] = nil
+
+    eq(Sample.Clear(), true, "cleared")
+    advance(1)
+    for _, req in ipairs(HH.OpenRequests()) do
+        assert(not set[req.sender], "a sample request is still listed: " .. req.sender)
+    end
+    for _, ride in ipairs(HH.db.history) do
+        assert(not set[ride.partner or ""], "a sample ride is still in the history")
+    end
+    for who, voters in pairs(Net.DB().votes) do
+        assert(not set[who], "votes about a sample player are left: " .. who)
+        for voter in pairs(voters) do
+            assert(not set[voter], "a sample player's vote is left: " .. voter)
+        end
+    end
+    eq(next(HH.db.people), nil, "no sample people")
+    eq(next(HH.db.blocked), nil, "no sample blocks")
+    eq(Sample.Loaded(), false, "nothing loaded")
     BNGetInfo, playerAt = nil, nil
 end)
 

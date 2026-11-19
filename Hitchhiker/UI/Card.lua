@@ -195,7 +195,7 @@ local function update(card)
         card.line:SetText(line)
         local partner = ""
         if ride.partner then
-            local rep = not ride.test and HH.Reputation(ride.partner)
+            local rep = (not ride.test or ride.sample) and HH.Reputation(ride.partner)
             partner = W.Color("title", partnerName(ride)) .. (rep and ("  \194\183  " .. rep) or "")
                 .. ((ride.paid or 0) > 0 and ("  \194\183  paid " .. HH.Money(ride.paid)) or "")
         end

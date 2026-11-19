@@ -378,7 +378,7 @@ local function historyText(ride)
         or "cancelled") .. ")")
     local paid = (ride.paid or 0) > 0 and HH.Money(ride.paid) or "unpaid"
     local flag = HH.IsBlocked(ride.partner) and W.Color("negative", " blocked") or ""
-    local test = ride.test and W.Color("accent", " test") or ""
+    local test = ride.test and not ride.sample and W.Color("accent", " test") or ""
     return ("%s  %s %s to %s  %s%s%s%s"):format(W.Color("muted", date("%b %d", ride.ended or ride.created)), seat,
         HH.Display(ride.partner), ride.to and ride.to.text or "?", paid, outcome, flag, test)
 end
@@ -532,8 +532,22 @@ local function buildDebug(page)
     hint:SetPoint("LEFT", clear, "RIGHT", 12, 0)
     hint:SetText("Then take it on the Drive tab or the popup.")
 
+    page.fill = W.Button(page, "Fill with sample data", 180, function()
+        W.Result(ns.Sample.Load())
+    end)
+    page.fill:SetPoint("TOPLEFT", 0, -122)
+    page.empty = W.Button(page, "Clear sample data", 160, function()
+        W.Result(ns.Sample.Clear())
+    end, "danger")
+    page.empty:SetPoint("LEFT", page.fill, "RIGHT", 8, 0)
+    local about = W.Label(page, "muted")
+    about:SetPoint("LEFT", page.empty, "RIGHT", 12, 0)
+    about:SetPoint("RIGHT", page, "RIGHT", 0, 0)
+    about:SetJustifyH("LEFT")
+    about:SetText("Made-up riders near you, a history and ratings. Never sent.")
+
     local box = W.Inset(page)
-    box:SetPoint("TOPLEFT", 0, -122)
+    box:SetPoint("TOPLEFT", 0, -162)
     box:SetPoint("BOTTOMRIGHT", 0, 0)
     local scroll = CreateFrame("ScrollFrame", nil, box, "UIPanelScrollFrameTemplate")
     scroll:SetPoint("TOPLEFT", 8, -8)
@@ -552,6 +566,7 @@ updaters.Debug = function(page)
     local name, index = HH.ChannelName()
     page.info:SetText(("Channel: %s%s.  You: %s.  Test driver: %s."):format(name or "none",
         index and (" (#" .. index .. ")") or " (not joined)", seatText(HH.state), seatText(HH.test)))
+    page.empty:SetEnabled(ns.Sample.Loaded())
     if not page.log:HasFocus() then
         page.log:SetText(logText())
     end

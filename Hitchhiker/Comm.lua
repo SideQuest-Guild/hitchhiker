@@ -41,6 +41,7 @@ local LOG_MAX = 300
 
 HH.state = nil -- your seat (Rides.lua state), made at login
 HH.test = nil -- the test driver's seat, in developer mode
+HH.samples = {} -- developer mode's sample riders (Sample.lua): key -> seat, played here like the test driver
 HH.log = {} -- developer mode: every message in and out, newest last
 local channel = { name = nil, index = nil, tries = 0 }
 local queue, sending = {}, false
@@ -124,16 +125,25 @@ end
 
 local apply
 
--- A message between your two seats: encoded and decoded like a real one, delivered a moment later.
+-- The client-played seat named `key`, if any: the test driver or a sample rider. Never a real player.
+local function localSeat(key)
+    if key == nil then
+        return nil
+    end
+    return (key == HH.TEST_KEY and HH.test) or HH.samples[key]
+end
+HH.LocalSeat = localSeat
+
+-- A message between seats this client plays: encoded and decoded like a real one, delivered a moment later.
 local function loop(item, toSeat, sender, dist)
     local text = P.Encode(item.msg)
     local m = text and P.Decode(text)
-    HH.Log("test", dist, sender .. " > " .. (toSeat == HH.test and HH.TEST_KEY or "you"), text or "?")
+    HH.Log("test", dist, sender .. " > " .. (toSeat == HH.state and "you" or toSeat.me), text or "?")
     if not m then
         return
     end
     C_Timer.After(LOOP_DELAY, function()
-        if toSeat and (toSeat == HH.state or toSeat == HH.test) then
+        if toSeat == HH.state or localSeat(toSeat.me) == toSeat then -- a seat cleared meanwhile hears nothing
             apply(toSeat, R.Receive(toSeat, sender, dist, m, now(), HH.Shunned))
         end
     end)
@@ -148,12 +158,14 @@ local function send(seat, out)
             C_Timer.After(later, function()
                 send(seat, { item })
             end)
-        elseif seat == HH.test then
+        elseif seat ~= HH.state then -- the test driver or a sample rider: it only ever talks to you
             if item.to == me then
-                loop(item, HH.state, HH.TEST_KEY, "WHISPER") -- the test driver only ever talks to you
+                loop(item, HH.state, seat.me, "WHISPER")
+            elseif item.to == "CHANNEL" and seat ~= HH.test then
+                loop(item, HH.state, seat.me, "CHANNEL") -- a sample rider's request
             end
-        elseif item.to == HH.TEST_KEY then
-            loop(item, HH.test, me, "WHISPER")
+        elseif localSeat(item.to) then
+            loop(item, localSeat(item.to), me, "WHISPER")
         else
             if item.to == "CHANNEL" and HH.test then
                 loop(item, HH.test, me, "CHANNEL") -- your request reaches your test driver too
@@ -172,17 +184,29 @@ apply = function(seat, out, events)
     send(seat, out)
     for _, e in ipairs(events or {}) do
         local ride = e[2]
-        if ride and (seat == HH.test or ride.partner == HH.TEST_KEY) then
+        if ride and (seat ~= HH.state or localSeat(ride.partner) or localSeat(ride.sender)) then
             ride.test = true
+            ride.sample = (HH.samples[seat.me] or HH.samples[ride.partner or ""] or HH.samples[ride.sender or ""])
+                and true or nil
         end
         if seat == HH.test and (e[1] == "request" or e[1] == "requestGone") then
             ride.own = true -- an open request the test driver heard: your own
         end
         if e[1] == "request" then
             ride.min = HH.MinFare(ride.from, ride.to) -- the trip's floor, as this copy works it out
-            if seat == HH.state then
+            if seat == HH.state and not ride.test then
                 send(seat, Net.Answer(ride.sender, now())) -- what you think of this rider, for the drivers
             end
+        end
+        if e[1] == "state" and ride.state == "dropped" and HH.samples[seat.me] == seat then
+            local amount = (ride.fare or 0) + (seat.tip or 0)
+            C_Timer.After(3, function() -- a sample rider pays at drop-off, with its tip; no gold moves
+                local yours = HH.state.ride
+                if HH.samples[seat.me] == seat and seat.ride == ride and yours and yours.partner == seat.me then
+                    HH.Paid(amount, seat)
+                    HH.Paid(amount, HH.state)
+                end
+            end)
         end
         if e[1] == "assigned" and seat == HH.state and ride.role == "rider" and not ride.test then
             send(seat, Net.Ask(ride.partner)) -- what everyone thinks of your driver
@@ -254,6 +278,9 @@ end
 
 --- Admins: ban or unban `who` for every copy.
 function HH.Ban(who, on)
+    if HH.IsSample and HH.IsSample(who) then
+        return false, "That's a made-up sample player: nothing to ban."
+    end
     return act(HH.state, Net.Ban(who, on, now(), HH.state.me))
 end
 
@@ -346,15 +373,38 @@ function HH.SeatFor(req)
     return req.own and HH.test or HH.state
 end
 
---- Developer mode on or off: the test driver seat comes and goes with it.
+--- Developer mode: sample rider `key` (Sample.lua), played by this client, asks for a ride with `req` (as
+-- R.Request takes it) and pays `tip` on top at drop-off. Its messages never leave the client.
+function HH.SampleRequest(key, req, tip)
+    if not (HH.state and HH.Debug()) then
+        return false, "Developer mode only."
+    end
+    local seat = HH.samples[key] or R.New(key)
+    HH.samples[key] = seat
+    seat.tip = tip
+    return act(seat, R.Request(seat, req, now()))
+end
+
+--- Developer mode: the sample riders leave; any ride they have is cancelled.
+function HH.DropSampleSeats()
+    for key, seat in pairs(HH.samples) do
+        if R.Active(seat) then
+            apply(seat, R.Cancel(seat, now()))
+        end
+        HH.samples[key] = nil
+    end
+end
+
+--- Developer mode on or off: the test driver seat comes and goes with it, and the sample riders go with it.
 function HH.UpdateTestSeat()
     if HH.Debug() and HH.state then
         HH.test = HH.test or R.New(HH.TEST_KEY)
-    elseif HH.test then
-        if R.Active(HH.test) then
+    else
+        if HH.test and R.Active(HH.test) then
             apply(HH.test, R.Cancel(HH.test, now()))
         end
         HH.test = nil
+        HH.DropSampleSeats()
     end
     HH.Fire("Changed")
 end
@@ -496,6 +546,9 @@ function handlers.PLAYER_LOGIN()
         if HH.test then
             apply(HH.test, R.Tick(HH.test, now()))
             sendEta(HH.test)
+        end
+        for _, seat in pairs(HH.samples) do
+            apply(seat, R.Tick(seat, now()))
         end
     end)
 end

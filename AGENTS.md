@@ -16,7 +16,8 @@ ImageMagick's own SVG renderer drops gradients and dashed strokes.
     the fare floor, `R.MinFare`), `Location.lua` your place, map pin and the game's waypoint, `Travel.lua` yards,
     speeds, travel times and the ride's goal, `Bans.lua` the shipped ban list, `Network.lua` shared ratings, ride
     receipts and admin bans, `Ledger.lua` history, your ratings, reports, blocklist, `Comm.lua` the channel,
-    whispers and the actions the UI calls, `Trade.lua` paying by trade. None of these draw frames.
+    whispers and the actions the UI calls, `Sample.lua` developer mode's made-up riders, history and ratings,
+    `Trade.lua` paying by trade. None of these draw frames.
   - `UI/`: `Theme.lua` the looks (Classic, Rideshare, Rideshare dark), `Widgets.lua` every builder in the theme in
     use, `Popup.lua` the driver's request card, `Card.lua` the ride cards (with the secure Follow button),
     `Nav.lua` the driver's arrow and the world-map overlay, `Rate.lua` rating/report/log, `Window.lua` the tabs
@@ -40,6 +41,11 @@ ImageMagick's own SVG renderer drops gradients and dashed strokes.
 - The test seat's messages never leave the client (`Comm.lua` `send`/`loop`), and a test ride pays without a
   trade and doesn't count in anyone's stats. Keep it that way: developer mode must never change what other copies
   receive.
+- Sample data (`Sample.lua`, Debug tab "Fill with sample data") is the same rule for made-up players: its riders
+  are seats in `HH.samples` played by this client like the test seat (they accept, ride and pay at drop-off), and
+  its history, people, blocks and votes are written straight to the saved data. Sample rides are test rides
+  marked `sample`, so they're never shared, answered for, asked about or banned; Clear removes every trace by
+  name. A test checks no sample name ever reaches `SendAddonMessage`.
 
 ## Working
 - Before you commit: `luajit tests/run_tests.lua` and `luacheck Hitchhiker tests`. CI runs the same.

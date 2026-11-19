@@ -71,7 +71,7 @@ local function createArrow()
             estAge = 0
             seconds = HH.Estimate(nil, goal)
         end
-        if yards and yards <= 10 then
+        if yards and yards <= HH.HERE_YARDS then
             f.icon:Hide()
             f.detail:SetText("You're here")
             return
