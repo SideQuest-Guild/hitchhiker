@@ -90,11 +90,33 @@ function UnitLevel(u)
 end
 UNKNOWNOBJECT = "Unknown"
 
--- The ride channel.
-local channelIndexes = {} -- name -> index GetChannelName reports (0 = not joined / doesn't exist)
+-- Chat channels. `channelIndexes` is name -> number for channels you're in, as GetChannelName reports; a join
+-- puts you in at the number the test set in `joinGives` (0 or nil: the join fails).
+local channelIndexes, joinGives = {}, {}
 function GetChannelName(name) return channelIndexes[name] or 0 end
-local joinedChannels = {}
-function JoinChannelByName(name) joinedChannels[#joinedChannels + 1] = name end
+local joinedChannels, leftChannels = {}, {}
+function JoinTemporaryChannel(name)
+    joinedChannels[#joinedChannels + 1] = name
+    channelIndexes[name] = joinGives[name]
+end
+function LeaveChannelByName(name)
+    leftChannels[#leftChannels + 1] = name
+    channelIndexes[name] = nil
+end
+function GetChannelList()
+    local list = {}
+    for name, n in pairs(channelIndexes) do
+        if n > 0 then
+            list[#list + 1] = { n, name }
+        end
+    end
+    table.sort(list, function(a, b) return a[1] < b[1] end)
+    local out = {}
+    for _, c in ipairs(list) do
+        out[#out + 1], out[#out + 2], out[#out + 3] = c[1], c[2], false
+    end
+    return unpack(out)
+end
 NUM_CHAT_WINDOWS = 0 -- no chat frames in the fake client; Comm.lua's hideChannel loop does nothing
 
 -- Outgoing addon messages, captured instead of sent.
@@ -104,6 +126,15 @@ C_ChatInfo = {
     SendAddonMessage = function(prefix, text, dist, target)
         sentAddon[#sentAddon + 1] = { prefix = prefix, text = text, dist = dist, target = target }
         return true
+    end,
+    SwapChatChannelsByChannelIndex = function(a, b)
+        for name, n in pairs(channelIndexes) do
+            if n == a then
+                channelIndexes[name] = b
+            elseif n == b then
+                channelIndexes[name] = a
+            end
+        end
     end,
 }
 
@@ -737,7 +768,8 @@ end)
 test("PLAYER_LOGIN then advancing past the join delay joins HitchhikerRides", function()
     freshDB()
     assert(loadfile("Hitchhiker/Comm.lua"))("Hitchhiker", ns) -- fresh channel/queue state
-    clock, timers, sentAddon, channelIndexes = 20000, {}, {}, { HitchhikerRides = 7 }
+    clock, timers, sentAddon = 20000, {}, {}
+    channelIndexes, joinGives = {}, { HitchhikerRides = 7 }
     HH.CommHandlers.PLAYER_LOGIN()
     eq(HH.Connected(), false, "not yet connected right after login")
     advance(8) -- JOIN_DELAY
@@ -751,7 +783,7 @@ test("a first channel name reporting 0 falls back to HitchhikerRides2", function
     freshDB()
     assert(loadfile("Hitchhiker/Comm.lua"))("Hitchhiker", ns)
     clock, timers, sentAddon = 21000, {}, {}
-    channelIndexes = { HitchhikerRides = 0, HitchhikerRides2 = 11 }
+    channelIndexes, joinGives = {}, { HitchhikerRides = 0, HitchhikerRides2 = 11 }
     HH.CommHandlers.PLAYER_LOGIN()
     advance(8)
     advance(3) -- first join check fails (index 0), retries with the next name
@@ -760,11 +792,45 @@ test("a first channel name reporting 0 falls back to HitchhikerRides2", function
     eq(HH.Connected(), true, "connected on the fallback")
 end)
 
+test("the ride channel steps behind General and Trade, and leaves an old permanent join once", function()
+    freshDB()
+    assert(loadfile("Hitchhiker/Comm.lua"))("Hitchhiker", ns)
+    clock, timers, sentAddon, joinedChannels, leftChannels = 25000, {}, {}, {}, {}
+    -- An earlier version left you in the ride channel for good: the client rejoined it at login as /1, ahead of
+    -- General (now /2) and Trade (/3).
+    channelIndexes = { HitchhikerRides = 1, ["General - Elwynn Forest"] = 2, ["Trade - City"] = 3 }
+    joinGives = { HitchhikerRides = 4 } -- left and joined again, it gets the next free number
+    HH.CommHandlers.PLAYER_LOGIN()
+    advance(8)
+    eq(leftChannels[1], "HitchhikerRides", "left the old permanent join")
+    advance(2 + 3)
+    eq(joinedChannels[1], "HitchhikerRides", "joined again, as a temporary channel")
+    eq(HH.Connected(), true, "connected")
+    eq(channelIndexes["General - Elwynn Forest"], 2, "General untouched for now")
+
+    -- The game joins a zone's General after us: it lands ahead, and ours steps behind it.
+    channelIndexes = { HitchhikerRides = 1, ["General - Elwynn Forest"] = 2, ["Trade - City"] = 3 }
+    for _ = 1, 3 do
+        HH.CommHandlers.CHANNEL_UI_UPDATE() -- the game says so after each swap
+    end
+    eq(channelIndexes["General - Elwynn Forest"], 1, "General back to /1")
+    eq(channelIndexes["Trade - City"], 2, "Trade /2")
+    eq(channelIndexes.HitchhikerRides, 3, "the ride channel last")
+    eq(select(2, HH.ChannelName()), 3, "and Hitchhiker sends on its new number")
+
+    -- Next login, nothing to leave: it just joins.
+    leftChannels, channelIndexes, joinGives = {}, { HitchhikerRides = 5 }, { HitchhikerRides = 5 }
+    assert(loadfile("Hitchhiker/Comm.lua"))("Hitchhiker", ns)
+    HH.CommHandlers.PLAYER_LOGIN()
+    advance(11)
+    eq(#leftChannels, 0, "the old join is only left once")
+end)
+
 test("CHAT_MSG_ADDON with a request on CHANNEL lands in HH.OpenRequests()", function()
     freshDB()
     assert(loadfile("Hitchhiker/Comm.lua"))("Hitchhiker", ns)
     clock, timers, sentAddon = 22000, {}, {}
-    channelIndexes = { HitchhikerRides = 3 }
+    channelIndexes, joinGives = {}, { HitchhikerRides = 3 }
     HH.CommHandlers.PLAYER_LOGIN()
     advance(11)
     assert(HH.Connected(), "connected for this test")
@@ -786,7 +852,7 @@ test("a request on the channel gets this copy's fare floor, and one paying less 
     freshDB()
     assert(loadfile("Hitchhiker/Comm.lua"))("Hitchhiker", ns)
     clock, timers, sentAddon = 22500, {}, {}
-    channelIndexes = { HitchhikerRides = 3 }
+    channelIndexes, joinGives = {}, { HitchhikerRides = 3 }
     HH.CommHandlers.PLAYER_LOGIN()
     advance(11)
     for id, fare in pairs({ cheap1 = 1500, fair1 = 1600 }) do
@@ -804,7 +870,7 @@ test("as driver, your time to the pickup goes out with the offer and again every
     freshDB()
     assert(loadfile("Hitchhiker/Comm.lua"))("Hitchhiker", ns)
     clock, timers, sentAddon = 22700, {}, {}
-    channelIndexes = { HitchhikerRides = 3 }
+    channelIndexes, joinGives = {}, { HitchhikerRides = 3 }
     playerAt = { map = 1429, x = 0.1, y = 0.1 }
     HH.CommHandlers.PLAYER_LOGIN()
     advance(11)
@@ -840,7 +906,7 @@ test("HH.Request needs both places on the map and the trip's floor, then goes ou
     freshDB()
     assert(loadfile("Hitchhiker/Comm.lua"))("Hitchhiker", ns)
     clock, timers, sentAddon = 23000, {}, {}
-    channelIndexes = { HitchhikerRides = 9 }
+    channelIndexes, joinGives = {}, { HitchhikerRides = 9 }
     HH.CommHandlers.PLAYER_LOGIN()
     advance(11)
     assert(HH.Connected(), "connected for this test")
@@ -862,7 +928,7 @@ test("developer mode: you drive your own request as the test driver, and nothing
     freshDB()
     assert(loadfile("Hitchhiker/Comm.lua"))("Hitchhiker", ns)
     clock, timers, sentAddon = 24000, {}, {}
-    channelIndexes = { HitchhikerRides = 4 }
+    channelIndexes, joinGives = {}, { HitchhikerRides = 4 }
     BNGetInfo = function() return 1, "BadMessages#1130" end -- a developer account (HH.DEVELOPERS)
     HH.CommHandlers.PLAYER_LOGIN()
     advance(11)

@@ -115,7 +115,8 @@ The Settings tab also hides or shows the minimap button. Left-click it for the w
 
 - Requests go out as hidden addon messages on a custom chat channel, `HitchhikerRides`, which Hitchhiker joins a
   few seconds after you log in and takes out of your chat windows. If that channel is locked, every copy moves to
-  `HitchhikerRides2`, then `HitchhikerRides3`.
+  `HitchhikerRides2`, then `HitchhikerRides3`. It always takes the last channel number, so General stays `/1` and
+  Trade `/2`, and it's a temporary channel: the game doesn't rejoin it on its own next time you log in.
 - Everything between a rider and their driver goes by hidden addon whispers.
 - Rider and driver need versions of Hitchhiker that speak the same message format. When the format changes (as
   it did when travel times were added), older copies stop seeing newer requests until they update.

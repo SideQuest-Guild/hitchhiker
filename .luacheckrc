@@ -9,7 +9,7 @@ globals = {
 -- The WoW client API the addon reads.
 local client = {
     "issecretvalue", "CreateFrame", "UnitExists", "UnitFactionGroup", "UnitLevel", "UnitName", "GetServerTime",
-    "GetSubZoneText", "GetZoneText", "GetChannelName", "JoinChannelByName", "GetMoney", "GetPlayerTradeMoney",
+    "GetSubZoneText", "GetZoneText", "GetChannelName", "GetMoney", "GetPlayerTradeMoney",
     "GetTargetTradeMoney", "InCombatLockdown", "InitiateTrade", "FlashClientIcon", "PlaySound",
     "PanelTemplates_SetNumTabs", "PanelTemplates_SetTab", "PanelTemplates_TabResize", "StaticPopup_Hide",
     "StaticPopup_Show", "C_ChatInfo", "C_Timer", "C_Map", "C_TradeInfo", "C_PartyInfo", "ChatFrameUtil",
@@ -20,6 +20,7 @@ local client = {
     "CreateVector2D", "C_SpellBook", "C_MountJournal", "IsFlyableArea", "GetUnitSpeed", "IsMounted", "IsFlying",
     "Polestar", -- travel estimates (Travel.lua; Polestar is optional)
     "GetPlayerFacing", "WorldMapFrame", "hooksecurefunc", "ShowUIPanel", -- the driver's arrow, the map overlay
+    "JoinTemporaryChannel", "LeaveChannelByName", "GetChannelList", -- the ride channel, kept behind General
 }
 
 read_globals = {

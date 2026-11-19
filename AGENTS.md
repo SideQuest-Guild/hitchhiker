@@ -73,7 +73,8 @@ addon (checked 2026-11-16 against `Ketho/BlizzardInterfaceResources` and `Gethe/
 `forever`):
 - No realms. A character is "First Surname"; whispers, invites and trades take "First-Surname". `HH.Key` folds
   every shape into that form.
-- `JoinChannelByName`, `GetChannelName`, `C_ChatInfo.SendAddonMessage` (results in
+- `JoinTemporaryChannel`, `LeaveChannelByName`, `GetChannelList`, `C_ChatInfo.SwapChatChannelsByChannelIndex`
+  (no restrictions), `GetChannelName`, `C_ChatInfo.SendAddonMessage` (results in
   `Enum.SendAddonMessageResult`), `C_PartyInfo.InviteUnit`, `InitiateTrade`, `C_TradeInfo.SetTradeMoney`
   (`HasRestrictions`: call it from a click), `GetPlayerTradeMoney`, `GetTargetTradeMoney`,
   `C_Map.GetUserWaypoint`, `C_Map.SetUserWaypoint`, `C_SuperTrack.SetSuperTrackedUserWaypoint`, `FollowUnit`
@@ -86,6 +87,8 @@ addon (checked 2026-11-16 against `Ketho/BlizzardInterfaceResources` and `Gethe/
   may).
 - Whether `/follow party1` and two-seat mounts behave as expected on Forever.
 - That `ChatFrame:RemoveChannel` keeps the ride channel out of every chat window after a reload.
+- That `JoinTemporaryChannel` isn't rejoined at the next login, and that swapping keeps General `/1` (an earlier
+  build's permanent join put the ride channel at `/1`, seen in game on 2026-11-18).
 - The speed spell IDs in `Travel.lua` (5118, 13159, 783, 2645) on Forever; learned speeds cover them if wrong.
 - What `GetUnitSpeed`'s flight speed reports while skyriding, and whether `IsFlyableArea` is true where Forever
   lets you fly.

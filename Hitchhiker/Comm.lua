@@ -6,6 +6,11 @@
 -- chat window so it stays invisible. Custom channels can be locked by whoever creates them first, so when the first
 -- name won't let us in, every copy moves on to the same next name.
 --
+-- The game numbers channels in the order they're joined, taking the lowest free number. So the ride channel is
+-- joined as a temporary channel (the client doesn't rejoin it by itself at the next login, ahead of General), and
+-- once in, it's moved behind every other channel: General stays /1, Trade /2 and so on, even when the game joins
+-- them after us (logging in, changing zones).
+--
 -- Seats: HH.state is yours. In developer mode (HH.Debug) a second one, HH.test, is the test driver: your own
 -- requests reach it and it can take them, so one client plays both sides of a ride. Its messages never leave the
 -- client; they go through the wire format and back (Protocol.lua) so the test exercises it.
@@ -324,6 +329,39 @@ end
 
 local join
 
+-- Every channel number in use, lowest first.
+local function channelNumbers()
+    local list, numbers = { pcall(GetChannelList) }, {}
+    if not table.remove(list, 1) then
+        return numbers
+    end
+    for i = 1, #list, 3 do -- number, name, disabled
+        local n = HH.Readable(list[i])
+        if type(n) == "number" then
+            numbers[#numbers + 1] = n
+        end
+    end
+    table.sort(numbers)
+    return numbers
+end
+
+-- One step of moving the ride channel to the back: swap it with the next channel after it. The rest keep their
+-- order and each move up a number, so General goes back to /1. The game confirms with CHANNEL_UI_UPDATE, which
+-- calls this again until the ride channel is last.
+local function moveBack()
+    local mine = channel.index
+    if not mine or not (C_ChatInfo and C_ChatInfo.SwapChatChannelsByChannelIndex) then
+        return
+    end
+    for _, n in ipairs(channelNumbers()) do
+        if n > mine then
+            pcall(C_ChatInfo.SwapChatChannelsByChannelIndex, mine, n)
+            HH.Log("in", "CHANNEL", channel.name, "", ("moved from /%d behind /%d"):format(mine, n))
+            return
+        end
+    end
+end
+
 local function checkJoin()
     local index = GetChannelName(channel.name)
     index = HH.Readable(index)
@@ -331,6 +369,7 @@ local function checkJoin()
         channel.index = index
         hideChannel(channel.name)
         HH.Log("in", "CHANNEL", channel.name, "", "joined as channel " .. index)
+        moveBack()
         local ride = HH.Ride()
         if ride and ride.state == "searching" then
             send(HH.state, { { to = "CHANNEL", msg = R.RequestMessage(ride) } })
@@ -350,8 +389,36 @@ end
 join = function()
     channel.name = HH.CHANNELS[channel.tries + 1]
     channel.index = nil
-    pcall(JoinChannelByName, channel.name)
+    pcall(JoinTemporaryChannel, channel.name)
     C_Timer.After(JOIN_CHECK, checkJoin)
+end
+
+-- Earlier versions joined for good, so the client rejoined the ride channel at login, ahead of General. Once per
+-- character: leave it, so this session's temporary join is the only one.
+local function forgetOldJoin()
+    local me = HH.UnitKey("player") or "?"
+    HH.db.temporaryChannel = type(HH.db.temporaryChannel) == "table" and HH.db.temporaryChannel or {}
+    if HH.db.temporaryChannel[me] then
+        return false
+    end
+    HH.db.temporaryChannel[me] = true
+    local left = false
+    for _, name in ipairs(HH.CHANNELS) do
+        local n = HH.Readable(GetChannelName(name))
+        if type(n) == "number" and n > 0 then
+            pcall(LeaveChannelByName, name)
+            left = true
+        end
+    end
+    return left
+end
+
+local function start()
+    if forgetOldJoin() then
+        C_Timer.After(2, join) -- let the leave go through first
+    else
+        join()
+    end
 end
 
 ---------------------------------------------------------------------------
@@ -370,7 +437,7 @@ end
 function handlers.PLAYER_LOGIN()
     HH.state = R.New(HH.UnitKey("player"))
     C_ChatInfo.RegisterAddonMessagePrefix(P.PREFIX)
-    C_Timer.After(JOIN_DELAY, join)
+    C_Timer.After(JOIN_DELAY, start)
     C_Timer.After(JOIN_DELAY, HH.UpdateTestSeat) -- Battle.net answers BNGetInfo by then
     C_Timer.NewTicker(TICK, function()
         apply(HH.state, R.Tick(HH.state, now()))
@@ -406,6 +473,7 @@ function handlers.CHANNEL_UI_UPDATE()
     end
     local index = HH.Readable(GetChannelName(channel.name))
     channel.index = (type(index) == "number" and index > 0) and index or nil
+    moveBack() -- a channel the game joined after ours (a new zone's General) goes ahead of it
 end
 
 local events = CreateFrame("Frame")
