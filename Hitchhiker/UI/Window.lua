@@ -634,9 +634,13 @@ local function adminDetail(entry)
     return table.concat(lines, "\n")
 end
 
+-- The top row's buttons: Ban, Unban, Ask about and Copy ban list, and the gaps after the name box and between them.
+local ADMIN_BUTTONS = 70 + 76 + 96 + 120 + 8 + 6 + 6 + 6
+
 local function buildAdmin(page)
     local width = contentWidth()
-    page.who = W.EditBox(page, 180, 48, "First Surname")
+    -- The name box takes what the buttons leave, so the row ends at the window's edge in every look.
+    page.who = W.EditBox(page, width - ADMIN_BUTTONS - 8, 48, "First Surname")
     page.who:SetPoint("TOPLEFT", 0, 0)
     page.who:HookScript("OnEnterPressed", function(self)
         local key = HH.Key(self:GetText())
