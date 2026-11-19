@@ -28,7 +28,7 @@ local P = {}
 ns.Protocol = P
 
 P.PREFIX = "Hitchhiker"
-P.VERSION = "2"
+P.VERSION = "3" -- 3: the fare floor (Rides.MinFare) changed, so copies that work it out differently don't mix
 P.MAX_ETA = 6 * 3600
 P.MAX_BYTES = 255 -- the client's limit for one addon message
 

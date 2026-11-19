@@ -134,7 +134,7 @@ local function buildRide(page)
         .. "and a tip. Hitchhiker never holds anyone's gold.")
 end
 
--- "At least 1g 20s for 2,300 yd, about 3 min": the trip's floor and how long it takes at your speed.
+-- "At least 20s for 1870 yd, about 3 min": the trip's floor and how long it takes at your speed.
 local function tripText(from, to)
     local min = HH.MinFare(from, to)
     if not min then

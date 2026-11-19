@@ -54,10 +54,18 @@ once the rider is aboard (**Arrow and map line** on the Settings tab turns them 
 
 ## Fares
 
-Every trip has a minimum fare: **20 silver, plus 5 silver per 100 yards** in a straight line from pickup to
-destination, rounded up to the silver. A trip to another continent is 20 silver plus a flat **2 gold**. Every
+Every trip has a minimum fare: **10 silver, plus 1 silver per 200 yards** in a straight line from pickup to
+destination, rounded up to the silver. A trip to another continent is 10 silver plus a flat **50 silver**. Every
 copy of Hitchhiker works the minimum out the same way from the request's two places, so a request asking less
 never reaches a driver. Riders can always offer more.
+
+| Trip | Distance | Minimum |
+|---|---|---|
+| Stormwind to Goldshire | 780 yd | 14s |
+| Stormwind to Sentinel Hill | 1,870 yd | 20s |
+| Stormwind to Darkshire | 2,420 yd | 23s |
+| Stormwind to Ironforge | 4,340 yd | 32s |
+| Stormwind to Darnassus | another continent | 60s |
 
 ## Travel times
 

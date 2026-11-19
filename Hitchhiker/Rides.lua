@@ -32,21 +32,22 @@ R.OFFER_WAIT = 30 -- a driver gives up on an offer the rider hasn't answered
 R.RATE_WINDOW, R.RATE_MAX = 10, 8 -- messages one player may send us per window before we drop the rest
 R.LOG_MAX = 40
 R.ETA_EVERY = 20 -- seconds between the driver's time-to-pickup (or to-destination) updates
-R.BASE_FARE = 2000 -- copper: the floor for any ride (20 silver)
-R.PER_100_YARDS = 500 -- copper added per 100 yards between pickup and destination (5 silver)
-R.FAR_FARE = 20000 -- copper added when the destination is on another continent (2 gold)
+R.BASE_FARE = 1000 -- copper: the floor for any ride (10 silver)
+R.PER_YARDS, R.PER_FARE = 200, 100 -- plus this much copper (1 silver) per this many yards, pickup to destination
+R.FAR_FARE = 5000 -- copper added when the destination is on another continent (50 silver)
 
 local ORDER = { searching = 0, offered = 0, assigned = 1, arrived = 2, riding = 3, dropped = 4, done = 5 }
 R.ORDER = ORDER
 
---- The least a ride may pay: R.BASE_FARE plus R.PER_100_YARDS a hundred yards (`yards` straight between pickup
--- and destination), or plus R.FAR_FARE across continents (`far`). Rounded up to whole silver.
+--- The least a ride may pay: R.BASE_FARE plus R.PER_FARE every R.PER_YARDS (`yards` straight between pickup
+-- and destination), or plus R.FAR_FARE across continents (`far`). Rounded up to whole silver. Stormwind to
+-- Sentinel Hill (1,870 yd) is 20s; Stormwind to Ironforge (4,340 yd) is 32s.
 function R.MinFare(yards, far)
     local copper = R.BASE_FARE
     if far then
         copper = copper + R.FAR_FARE
     else
-        copper = copper + math.max(0, tonumber(yards) or 0) * R.PER_100_YARDS / 100
+        copper = copper + math.max(0, tonumber(yards) or 0) * R.PER_FARE / R.PER_YARDS
     end
     return math.ceil(copper / 100) * 100
 end

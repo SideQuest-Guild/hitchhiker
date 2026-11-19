@@ -570,10 +570,11 @@ test("Visible filters by faction, minFare and the blocklist", function()
 end)
 
 test("the fare floor grows with the trip, rounds up to whole silver, and is flat across continents", function()
-    eq(R.MinFare(0), 2000, "no distance: the 20s base")
-    eq(R.MinFare(2300), 13500, "2,300 yd: 20s plus 5s a hundred yards")
-    eq(R.MinFare(101), 2600, "a part of a silver rounds up")
-    eq(R.MinFare(nil, true), 22000, "another continent: the base plus 2g")
+    eq(R.MinFare(0), 1000, "no distance: the 10s base")
+    eq(R.MinFare(1870), 2000, "Stormwind to Sentinel Hill, 1,870 yd: 10s plus 1s a 200 yards, rounded up: 20s")
+    eq(R.MinFare(4342), 3200, "Stormwind to Ironforge, 4,342 yd: 32s")
+    eq(R.MinFare(201), 1200, "a part of a silver rounds up")
+    eq(R.MinFare(nil, true), 6000, "another continent: the base plus 50s")
 end)
 
 test("a fare under the trip's floor can't be asked, and a driver's copy hides one that is", function()
@@ -777,7 +778,7 @@ test("CHAT_MSG_ADDON with a request on CHANNEL lands in HH.OpenRequests()", func
     eq(open[1].sender, "Other-Player", "keyed by the sender")
 end)
 
--- Two places in Elwynn 1,200 yd apart: a 20s + 60s = 80s floor.
+-- Two places in Elwynn 1,200 yd apart: a 10s + 6s = 16s floor.
 local GOLDSHIRE = { map = 1429, x = 0.1, y = 0.1, text = "Goldshire" }
 local TOWER = { map = 1429, x = 0.5, y = 0.1, text = "Tower of Azora" }
 
@@ -788,11 +789,11 @@ test("a request on the channel gets this copy's fare floor, and one paying less 
     channelIndexes = { HitchhikerRides = 3 }
     HH.CommHandlers.PLAYER_LOGIN()
     advance(11)
-    for id, fare in pairs({ cheap1 = 7900, fair1 = 8000 }) do
+    for id, fare in pairs({ cheap1 = 1500, fair1 = 1600 }) do
         HH.CommHandlers.CHAT_MSG_ADDON(P.PREFIX, assert(P.Encode({ kind = "R", id = id, fare = fare, faction = "A",
             level = 20, from = GOLDSHIRE, to = TOWER })), "CHANNEL", "Rider-" .. id)
     end
-    eq(HH.state.open.cheap1.min, 8000, "the floor this copy worked out")
+    eq(HH.state.open.cheap1.min, 1600, "the floor this copy worked out")
     local open = HH.OpenRequests()
     eq(#open, 1, "only the one paying the floor shows")
     eq(open[1].id, "fair1", "the fair one")
@@ -847,9 +848,9 @@ test("HH.Request needs both places on the map and the trip's floor, then goes ou
     eq(HH.Request(50000, TOWER), false, "refused while the game won't say where you are")
     playerAt = { map = GOLDSHIRE.map, x = GOLDSHIRE.x, y = GOLDSHIRE.y }
     eq(HH.Request(50000, { text = "Destination" }), false, "refused: a destination by name only")
-    eq(HH.Request(7900, TOWER), false, "refused: under the 80s floor")
+    eq(HH.Request(1500, TOWER), false, "refused: under the 16s floor")
     eq(#sentAddon, 0, "nothing sent for any of those")
-    eq(HH.Request(8000, TOWER), true, "the floor itself is accepted")
+    eq(HH.Request(1600, TOWER), true, "the floor itself is accepted")
     eq(#sentAddon, 1, "one addon message sent")
     eq(sentAddon[1].dist, "CHANNEL", "sent on the channel")
     eq(sentAddon[1].target, "9", "target is the channel index, as a string")
