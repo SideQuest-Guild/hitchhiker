@@ -1,5 +1,16 @@
 # Changelog
 
+## v0.2.0 (2026-11-27)
+
+### New
+
+- Public ratings like a rideshare app: every driver and rider shows stars and reports from everyone's rides with them, ratings for rides that never happened are denied and dropped, both sides' record of the payment can be compared, and admins can ban scammers for every copy
+- Developer mode's Fill with sample data: made-up riders asking near you that you can drive end to end, a ride history and public ratings, all kept on your own client
+
+### Fixed
+
+- The Admin tab's Copy ban list button stays inside the window in the Classic look
+
 ## v0.1.0 (2026-11-19)
 
 ### New
