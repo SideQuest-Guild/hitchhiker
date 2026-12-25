@@ -1,33 +1,49 @@
-# Hitchhiker
+# Hitchhiker: Mage portals, Warlock summons, food and water, and rides
 
-**Every way to get there, in one window.** Say where you're going, and Hitchhiker puts a **ride** from a driver, a **portal** from a Mage and a **summon** from a Warlock side by side, with the price and the time of each. Pick one, and the first player on duty to take it gets you there. You pay them yourself by trade.
+**Like Muber, Wuber, and Uber but better.**
 
-Hitchhiker is peer to peer. It never holds gold and takes no cut: the fare goes straight to the player who got you there.
+Need a **Mage portal** to Stormwind or Orgrimmar? A **Warlock summon** to a dungeon? A few stacks of **mage food and water**? Or just a **ride**? Hitchhiker for World of Warcraft: Forever puts the players who sell it side by side with the price and the time, and books the cheapest for you. No standing in a city typing "WTB port" in Trade.
+
+- **Mage portals** to Stormwind, Ironforge, Darnassus, Orgrimmar, Undercity and Thunder Bluff.
+- **Warlock summons** from Warlocks on any layer, with their price, wait and helpers.
+- **Mage food and water,** conjured for your level and brought to where you stand, up to six stacks.
+- **Rides** from players with a mount who carry you there.
+
+It lists Hitchhiker players, **Wuber's Warlocks and Wuber Eats Mages**, and Mages and Warlocks advertising in chat. You don't need any other addon. Hitchhiker takes no cut: you trade the gold straight to the seller.
 
 ## Features
 
-- **Compare a ride, a portal and a summon** by price and door-to-door time, with who's on duty for each, their ratings and how fast they usually are.
-- **And with going yourself:** flight paths you know, boats, zeppelins and the tram, with the cost and every step. No other addon needed.
-- **Search for anywhere:** cities, zones, flight points and dungeons as you type, or a pin on the world map.
-- **Available now:** everywhere someone can take you this minute, by continent, city and zone, with prices. Then choose who: their price, usual time, trips done and helpers, with your route on the map and your favourites first.
-- **On the world map and the flight map:** markers with prices wherever someone can take you, on every map up to all of Azeroth. Click one to book it on the spot, or compare a summon with the flight at the flight master. A button on the map turns them off.
-- **Food and water, delivered:** order up to six stacks, and a Mage conjures them for your level and brings them to you.
-- **Finds sellers without Hitchhiker too:** Mages and Warlocks advertising in chat, and Wuber's Warlocks and Mages. Wuber's summons, food and water are booked with one click and show on your ride card; sellers in chat get a whisper ready to send, in words other Mage addons understand. One switch turns them all off, and each has its own.
-- **Drivers on other layers:** Hitchhiker players tell each other who's on duty, and each one is asked before being listed.
-- **A ride card that moves:** the route fills in as your driver gets closer. For a portal or a summon it curls into a ring, fills as the spell comes together, opens, and counts down the seconds you have.
-- **One big button for every step:** invite, conjure, cast, drop off. It always says what it does. For Mages and Warlocks it targets the rider and casts the right spell on your click, and the card moves on by itself when the rider lands.
-- **A line of riders:** accept up to three more while you're busy. They know how many are before them, and the next one starts by itself.
-- **What driving earns you:** today, this week, per hour on duty, and your best hours.
-- **Customers from chat:** people asking in chat for what you sell are listed with a whisper ready, and **Advertise in chat** writes your line. You always press Enter yourself.
-- **Popups on duty** with the fare, the rider, how far the pickup is and how long it takes you to get there, and 30 seconds to accept. You only see requests you can do.
-- **Live arrival times:** riders see "Your driver arrives in 3 min" and where their driver is on the world map, updated as they get closer.
-- **An arrow all the way:** for the driver to the pickup and the destination, and for you when you go on your own, stop by stop: the flight master, the dock, the door. It uses [Polestar](https://github.com/fitzforge/polestar)'s arrow and routes when you have it, then TomTom's (Questie's too), then its own.
-- **A sound when it matters:** someone took your request, or someone outside Hitchhiker sells what you asked for.
-- **Your price, or a fair one:** Mages and Warlocks name theirs. Rides pay at least 10 silver plus 1 silver per 200 yards.
-- **Paying without mistakes:** **Pay** opens the trade, and a strip under it says what to type, counts it as you go, and warns you about a typo or the wrong player.
-- **Follow your driver** with one button, shown only while your driver is in your group.
-- **Public ratings like a rideshare app:** "4.8 stars from 23, 1 report" on every request and every driver, built from everyone's rides with that player. Only real rides count, and both sides' copies record what was paid.
-- **Three looks:** Classic (the game's own frames), Rideshare (clean white, like a rideshare app) and Rideshare dark.
+### Portals, summons, food and water
+
+- **One press does it.** Request a portal or a summon, or order food and water, and Hitchhiker asks the sellers it can book for you, one after the other, the cheapest first, up to a limit you set. Type a fare and that's the limit.
+- **Compare a portal, a summon and a ride** by price and door-to-door time, and with going yourself: flight paths you know, boats, zeppelins and the tram, with the cost.
+- **Ranks, trips and ratings:** a Wuber Warlock's title and summons done, a Wuber Eats Mage's rank, and every Hitchhiker player's rank, trips and public stars.
+- **Every layer:** Hitchhiker asks the Warlocks it knows directly, so a summoner on another layer shows up too.
+- **Available now:** everywhere a portal or a summon can take you this minute, by continent, city and zone, with your favourites first.
+- **On the world map and the flight map:** markers with prices wherever someone can take you. Click one to book it, or compare a Warlock summon with the flight at the flight master.
+- **Search for anywhere:** cities, zones, flight points and dungeons as you type, or a pin on the map.
+
+### From booking to landing
+
+- **A ride card that moves** and says what to do next: accept the invite, stand still for the summon, click the portal. Every step of a booking is in your chat window too, with a sound when it matters.
+- **Nobody leaves you waiting:** if a Warlock goes quiet after saying yes, one button asks the next one.
+- **Paying without mistakes:** a strip under the trade window says what to type in which box, counts it as you go, says what the flight costs, and warns you about a typo or the wrong player.
+- **Live arrival times** for a Mage, a driver or your food on its way, and where they are on the world map.
+
+### For Mages, Warlocks and drivers
+
+- **Popups for paying customers:** portals, summons, food and water, or rides, with the fare and how far it is. You only see requests you can do, at the price you set.
+- **One big button for every step:** invite, conjure, cast, drop off. It targets the customer and casts the right portal, summon or conjure spell on your click.
+- **A line of customers:** accept up to three more while you're busy. The next one starts by itself.
+- **A rank of your own:** every trip counts, from Thumb Up to Legend of the Road, and everyone sees it.
+- **What it earns you:** today, this week, per hour on duty, and your best hours.
+- **Customers from chat:** people asking for a portal, a summon or water are listed with a whisper ready, and **Advertise in chat** writes your line. You press Enter.
+
+### And
+
+- **Public ratings like a rideshare app:** "4.8 stars from 23, 1 report", built from everyone's rides with that player.
+- **An arrow all the way:** to the customer, or stop by stop when you go on your own. It uses [Polestar](https://github.com/fitzforge/polestar)'s arrow and routes when you have it, then TomTom's (Questie's too), then its own.
+- **Three looks:** Classic (the game's own frames), Rideshare (clean white) and Rideshare dark.
 - A minimap button, the addon compartment, and `/hh`.
 
 ## Getting somewhere
@@ -35,7 +51,7 @@ Hitchhiker is peer to peer. It never holds gold and takes no cut: the fare goes 
 1. Open Hitchhiker (`/hh` or the minimap button) on the **Ride** tab.
 2. **Where to?** Type a place and pick it, or put a pin on the world map and press **Map pin**.
 3. **Choose a ride:** someone who's there now, or everyone on Hitchhiker at a price you name.
-4. Press the big button: **Book** or **Request**. A request stays up for 10 minutes.
+4. Press the big button: **Book** or **Request**. A request stays up for 10 minutes, and Wuber's sellers are asked for you, up to your limit (5g unless you change it on the Settings tab).
 
 - **Ride:** your driver invites you, comes to you and carries you. Pay when you arrive.
 - **Portal:** a Mage comes to you. Pay, then click the portal.
@@ -75,10 +91,10 @@ Every copy of Hitchhiker works out the minimum the same way, so a request asking
 ## Good to know
 
 - Requests travel as hidden addon messages on a channel Hitchhiker keeps out of your chat windows. It always takes the last channel number, so General stays `/1`.
-- Both players need Hitchhiker, and versions that speak the same message format. Keep it updated. Wuber's Warlocks and Mages are the exception: they're booked through their own addon. Sellers in chat are whispered, with no ride card. Neither is rated.
+- Both players need Hitchhiker, and versions that speak the same message format. Keep it updated. Wuber's Warlocks and Mages are the exception: they're booked through their own addon. Sellers in chat are whispered, with no ride card. Neither gets Hitchhiker's ratings; Wuber's keep the rank from their own addon.
 - To hear Wuber's people it joins the hidden channel they announce themselves on, only to listen. While you're looking, it also asks the Warlocks it knows of by hidden whisper, which finds them on every layer. Booking one is a hidden message to that player alone. You don't need Wuber for any of this, and you can turn it off.
 - The game only follows, casts and trades on your own clicks: you press **Follow** or the cast button yourself, type the gold yourself, and both press Trade. Those buttons can't change in a fight.
-- While you're on duty, other Hitchhiker players see what you offer, your prices and where you are.
+- While you're on duty, other Hitchhiker players see what you offer, your prices, how many trips you've done and where you are.
 - Trial accounts can't send addon messages, so they can't ride or drive.
 
 ## Commands
@@ -96,5 +112,7 @@ Every copy of Hitchhiker works out the minimum the same way, so a request asking
 Hitchhiker is free and stays free, with no paid features. If it got you somewhere, you can mail a tip in game to **Sir Escrow** (Alliance) or **Overlord Escrow** (Horde). Entirely optional; it changes nothing in the addon.
 
 ## Credits
+
+Hitchhiker isn't affiliated with Muber, Wuber or Uber.
 
 The Rideshare looks use [Inter](https://rsms.me/inter/) by Rasmus Andersson (SIL Open Font License 1.1). The minimap button is LibDBIcon-1.0 with LibDataBroker-1.1. Source and issues: [github.com/SideQuest-Guild/hitchhiker](https://github.com/SideQuest-Guild/hitchhiker).
