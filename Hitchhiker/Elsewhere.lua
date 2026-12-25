@@ -139,7 +139,7 @@ end
 --- What a line of public chat is about: { side ("buy" or "sell"), services = { portal = true, ... }, portals (the ones
 -- it names), to (a place it names), price }, or nil when it's something else.
 function E.Parse(text)
-    local tag = text:lower():find("[wuber]", 1, true) ~= nil
+    local tag = text:lower():find("[wuber", 1, true) ~= nil -- "[Wuber]" or "[Wuber Eats]"
     if text:find("|Hitem:", 1, true) then
         return nil -- selling an item, whatever else it says
     end
@@ -186,7 +186,9 @@ function E.Parse(text)
     end
     local out = { side = buy and "buy" or "sell", services = services, price = price(plain), portals = {} }
     out.to = L.In(route) -- "port to UC from Org" is about UC
-    out.each = services.food and out.price and plain:find("stack", 1, true) ~= nil and out.side == "sell" or nil
+    -- "20s a stack" is by the stack, "up to 6 stacks for 1g" isn't.
+    out.each = services.food and out.price and plain:find("stack", 1, true) ~= nil
+        and not plain:find("stacks? for %d") and out.side == "sell" or nil
     if services.portal then
         local words = " " .. route:gsub("[^%w'\128-\255]", " ") .. " "
         for _, portal in ipairs(S.PORTALS) do
@@ -246,6 +248,9 @@ function E.Heard(sender, text, where, now)
     if tag then
         E.tags[HH.Clean(tag)] = (E.tags[HH.Clean(tag)] or 0) + 1
     end
+    if tag and tag:lower():find("^wuber") and said.side == "sell" and E.On("Wuber") then
+        E.Tagged(sender, said, now)
+    end
     for service in pairs(said.services) do
         local had = people[sender .. " " .. service]
         if not had or had.from == "chat" then -- what their addon says of them is better than a line of chat
@@ -277,6 +282,56 @@ local function known(key)
         end
     end
     return false
+end
+
+--- What `key`'s own addon says of their work, then Hitchhiker: rank, trips and stars, each { short (for a row), full }.
+-- `service`: which of their offers. Theirs are their addon's word, ours are counted by their own copy; the stars on
+-- Hitchhiker come from everyone who rode with them.
+function E.Standing(key, service)
+    local out = {}
+    local p = people[key .. " " .. (service or "")]
+    for _, any in ipairs(p and {} or S.ALL) do
+        p = p or people[key .. " " .. any]
+    end
+    if p and p.side == "sell" then
+        local unit = ({ summon = "summon", food = "delivery" })[p.service] or "trip"
+        local n = p.trips or p.atLeast
+        local howMany = n and n .. (p.trips and "" or "+")
+        local many = n and howMany .. " " .. (howMany == "1" and unit or unit == "delivery" and "deliveries"
+            or unit .. "s")
+        if p.rank then
+            out[1] = { p.rank .. (n and (" (%s)"):format(howMany) or ""),
+                p.rank .. " on " .. p.source .. (n and ", " .. many or "") }
+        elseif n then
+            out[1] = { many, many .. " on " .. p.source }
+        end
+        if p.stars then
+            out[#out + 1] = { ("%.1f stars%s"):format(p.stars, p.rated and (" (%d)"):format(p.rated) or ""),
+                ("%.1f stars%s on %s"):format(p.stars, p.rated and " from " .. p.rated or "", p.source) }
+        end
+    end
+    local trips = D.Trips(key)
+    if trips then
+        local rank = HH.RankOf(trips)
+        out[#out + 1] = { rank .. (trips > 0 and (" (%d)"):format(trips) or ""), rank .. " on Hitchhiker, " .. trips
+            .. (trips == 1 and " trip" or " trips") }
+    end
+    local public = HH.PublicRating(key)
+    if public.stars then
+        out[#out + 1] = { ("%.1f stars (%d)"):format(public.stars, public.rated) } -- in full: HH.Reputation
+    end
+    return out
+end
+
+--- All there is on `key`'s standing, in a line: their addon's word, Hitchhiker's, and your own rides with them. Nil
+-- when there's nothing.
+function E.About(key, service)
+    local parts = {}
+    for _, s in ipairs(E.Standing(key, service)) do
+        parts[#parts + 1] = s[2]
+    end
+    parts[#parts + 1] = HH.Reputation(key)
+    return parts[1] and table.concat(parts, ". ") or nil
 end
 
 local function list(side)
@@ -694,6 +749,15 @@ end
 
 local EATS_KEEP = 200 -- its Mages speak every minute
 local WUBER_KEEP = 660 -- its people may go nine minutes between two words
+-- What Wuber calls a Warlock after so many summons its riders confirmed, and an Eats Mage by the rank they announce (0
+-- to 6) with the deliveries it takes: the titles its players know each other by.
+local WUBER_RANKS = { { 0, "Learner" }, { 10, "Cabbie" }, { 50, "Black Cab" }, { 250, "Chauffeur" },
+    { 1000, "Has The Knowledge" }, { 2000, "Been Busy, Mate?" }, { 3000, "2 Mins Away" }, { 4000, "Free Mints" },
+    { 5000, "Knows a Shortcut" }, { 10000, "Card Machine's Broken" }, { 20000, "High Mileage" },
+    { 30000, "Epic Wuber Driver" }, { 40000, "The Dispatcher" }, { 50000, "Lord of the Rift" },
+    { 75000, "Cosmic Cabbie" }, { 99999, "Literally Uber" } }
+local EATS_RANKS = { [0] = { 0, "Unpaid Intern" }, { 1, "Water Boy" }, { 5, "Crumb Courier" }, { 15, "Muffin Mule" },
+    { 30, "Senior Water Boy" }, { 60, "Assistant to the Regional Baker" }, { 120, "Employee of the Month (Unpaid)" } }
 local WUBER_WORDS = { "Ride", "Lift", "Road", "Trip" } -- "Wuber" .. word .. faction: the names its copies move along
 
 local function warlock(key, d, now)
@@ -705,7 +769,12 @@ local function warlock(key, d, now)
         people[key .. " summon"] = nil
         return
     end
+    local rank
+    for _, r in ipairs(d.trips and WUBER_RANKS or {}) do
+        rank = d.trips >= r[1] and r[2] or rank
+    end
     keep({ key = key, service = "summon", side = "sell", portals = {}, to = to, price = d.price, pace = d.pace,
+        rank = rank,
         busy = d.state == "busy", heard = now, from = "Wuber", source = "Wuber", wire = d.dest,
         helpers = d.team and math.max(0, d.team - 1) or nil, ahead = d.ahead, trips = d.trips })
 end
@@ -788,6 +857,19 @@ function E.Ask(now)
     return keys
 end
 
+--- Wuber's own advert in chat, from `sender`: their addon takes a booking, so nobody has to whisper. A Warlock is asked
+-- for the rest like any other. A Mage only says it on the channel: until then they carry some, who knows where.
+function E.Tagged(sender, said, now)
+    if said.services.summon then
+        named[sender] = now
+    end
+    local had = people[sender .. " food"]
+    if said.services.food and said.price and not (had and had.from == "Wuber") then
+        keep({ key = sender, service = "food", side = "sell", portals = {}, price = said.price, heard = now,
+            have = { water = "r", bread = "r" }, from = "Wuber", source = "Wuber" })
+    end
+end
+
 --- The game says `key` isn't on.
 function E.Gone(key, now)
     if lastAsked[key] then
@@ -826,7 +908,9 @@ local function heardWuber(sender, text, now)
             people[sender .. " food"] = nil
             HH.Fire("Duty")
         else
+            local rank = EATS_RANKS[tonumber(f[10]) or -1]
             keep({ key = sender, service = "food", side = "sell", portals = {}, price = copper(f[8]), heard = now,
+                rank = rank and rank[2], atLeast = rank and rank[1] > 0 and rank[1] or nil,
                 at = HH.MapName(tonumber(f[9])), map = tonumber(f[9]), ranks = ranks,
                 have = { water = f[6], bread = f[7] }, keep = EATS_KEEP, from = "Wuber", source = "Wuber" })
         end
@@ -1002,6 +1086,8 @@ local function offers(src, sender, said, now)
         local p = { key = sender, service = o.service, side = "sell", portals = {}, price = copper(o.price),
             busy = o.busy == true, pace = tonumber(o.pace), at = o.at and HH.Clean(o.at) or nil,
             line = o.note and o.note ~= "" and HH.Clean(o.note, 120) or nil, heard = now, from = src.key,
+            rank = o.rank and HH.Clean(o.rank, 40) or nil, trips = tonumber(o.trips), rated = tonumber(o.rated),
+            stars = tonumber(o.stars) and math.max(0, math.min(5, tonumber(o.stars))) or nil,
             source = src.name }
         for _, portal in ipairs(S.PORTALS) do
             local fare = o.portals and o.portals[portal.map]
@@ -1026,7 +1112,8 @@ end
 --   keep        seconds someone stays listed after their last message (default 180)
 --   read(text)  what a message offers: nil when it's something else, or a list of { service ("portal", "summon" or
 --               "food"), price (copper), portals = { [city's map ID] = copper }, to (a summon's place), at, note,
---               busy }.
+--               busy, and what your addon says of them: rank (its title), trips, stars (0 to 5), rated (by how
+--               many) }.
 --               An empty list: they've stopped.
 --   book        optional: how your people are booked, in hidden whispers with your prefix. Without it players get an
 --               ordinary whisper with the words ready.

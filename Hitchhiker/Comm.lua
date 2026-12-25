@@ -566,8 +566,9 @@ end
 
 --- Ask for `service` (default: a ride) to `to` (a place) paying `fare` copper, from where you stand. The fare can't be
 -- under the trip's floor (HH.MinFare), so both places need a map position. Food comes to you: no `to`, but an `order`
--- ({ water, bread } in stacks).
-function HH.Request(fare, to, service, order)
+-- ({ water, bread } in stacks). `upTo`: what sellers elsewhere may be booked at without you, when that's more than
+-- `fare` (Booking.lua).
+function HH.Request(fare, to, service, order, upTo)
     if not channel.index and not HH.test then
         return false, "Not connected to the ride channel yet."
     end
@@ -586,7 +587,7 @@ function HH.Request(fare, to, service, order)
         return false, "Pick where you're going first: type a place, or put a pin on the world map."
     end
     return act(HH.state, R.Request(HH.state, {
-        service = service, fare = fare, min = HH.MinFare(from, to, service, order), from = from, to = to,
+        service = service, fare = fare, upTo = upTo, min = HH.MinFare(from, to, service, order), from = from, to = to,
         order = service == "food" and order or nil, faction = HH.Faction(), level = UnitLevel("player"),
     }, now()))
 end

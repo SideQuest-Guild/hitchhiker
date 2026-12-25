@@ -44,7 +44,7 @@ ImageMagick's own SVG renderer drops gradients and dashed strokes.
   Colours in text go through `W.Color(role, text)`, never fixed codes: gold on white is unreadable.
 - `SetScript` on a widget drops the hooks `Widgets.lua` put on it (placeholders, hover); use `HookScript`.
 - Names: the flat looks copy a rideshare app's look, not its name or logo. Keep "Uber" out of the addon and
-  its pages.
+  its pages, except the line the owner chose for `curseforge/`: "Like Muber, Wuber, and Uber but better."
 
 ## Developer mode
 - On for Battle.net accounts in `HH.DEVELOPERS` (a djb2 hash of the lower-cased BattleTag, `HH.Hash`), switchable
@@ -94,6 +94,8 @@ ImageMagick's own SVG renderer drops gradients and dashed strokes.
   its lists by `HitchhikerDB.servers`. Wuber's drivers speak only every 5 to 9 minutes, so keep a listing 11 minutes
   (`WUBER_KEEP`), and the live name differs by server (`WuberLiftA` on US PvE, 2026-12-24). The game's channel limit is
   20. Never post in another addon's channel, or pass their people off as Hitchhiker's.
+- Another addon's rank titles (`WUBER_RANKS`, `EATS_RANKS`) are shown as what its players are called there. That's the
+  one bit of its wording we use.
 - **Chat lines and visible whispers go in the chat box for the player to send.** Never `SendChatMessage`.
 - A name from another player (N) is a hint, never a listing: ask that player (Q) and list them on their own answer.
   Names count only from someone we just asked, and every whisper this causes is capped (`ASK_PEERS`, `ASK_NAMES`,

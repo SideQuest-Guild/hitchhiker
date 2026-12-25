@@ -119,10 +119,27 @@ the ones it has heard before and the ones they name, so it finds more the longer
 [SideQuest Companion](https://sidequest-guild.com/companion), if you run it, adds everyone on the public list of Wuber's
 drivers for your realm.
 
-Your request goes to players with Hitchhiker first. If nobody there takes it, Hitchhiker books the cheapest seller on
-Wuber who wants no more than you offered, one at a time (for food, only a Mage in your zone). Someone who wants more is
-never booked without you: you hear a sound, and the card's big button shows their price. You also hear a sound when a
-driver, Mage or Warlock takes your request.
+Your request goes to players with Hitchhiker first. If nobody there is on duty for it or takes it, Hitchhiker asks the
+sellers on Wuber for you, one at a time and the cheapest first (for food, Mages in your zone before the rest of the
+continent). It goes up to **Book their sellers for me, up to** on the Settings tab, 5g unless you change it. If you type
+a fare yourself, that's the limit instead. Nothing is paid until you trade the gold. Someone who wants more is never
+booked without you: you hear a sound, and the card's big button shows their price.
+
+A Mage or Warlock advertising with a `[Wuber]` or `[Wuber Eats]` line in chat is asked the same silent way. Anyone else in
+chat needs a real whisper, which the game wants you to send: it's typed for you, and you press Enter.
+
+### Ranks, trips and stars
+
+Every seller shows what's known of them, in the lists, on the maps, in the tooltips and on the ride card:
+
+- **From their own addon:** a Wuber Warlock's title and the summons they've done, a Wuber Eats Mage's title and at least
+  how many deliveries it takes. Another addon that plugs in can give a rank, trips and stars too.
+- **On Hitchhiker:** a rank for the trips they've driven (Newcomer, Thumb Up, Backpacker at 5, Navigator at 25,
+  Trailblazer at 100, Road Captain at 250, Legend of the Road at 1000), and the public stars from everyone who rode with
+  them. Your own rank and the trips to the next one are on the History tab.
+- **From you:** how many rides you've had with them.
+
+Trips are counted by each player's own copy, so take them as their word. The stars come from other players.
 
 On the Settings tab, **Show people from outside Hitchhiker** turns all of this off, and each service has its own switch.
 

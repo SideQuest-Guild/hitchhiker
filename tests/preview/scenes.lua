@@ -434,6 +434,23 @@ for _, theme in ipairs(THEMES) do
         end,
         advance = 5,
     })
+    -- Food with no fare typed, and Mages on Wuber to ask.
+    scene(theme .. "-order-auto", {
+        theme = theme,
+        dev = false,
+        setup = function(env)
+            env.setPlayer({ map = 1455, x = 0.42, y = 0.58, subZone = "The Commons" })
+            local window = openWindow(env, 1)
+            for who, fee in pairs({ ["Cojo-Cheesefries"] = "5000", ["Coyote-Kojo"] = "10000" }) do
+                env.fire("CHAT_MSG_ADDON", "WUBER", "E~1~e1~1~A~r~r~" .. fee .. "~1455~3~77", "CHANNEL", who, "", 0, 8,
+                    "WuberLiftA")
+            end
+            env.advance(3)
+            env.click(env.findText(window, "Food and water, brought to you"):GetParent())
+            return window
+        end,
+        advance = 3,
+    })
     -- The same for a member of the SideQuest guild who doesn't run its Companion.
     scene(theme .. "-empty-guild", {
         theme = theme,

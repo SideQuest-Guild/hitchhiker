@@ -2465,7 +2465,7 @@ test("after a yes elsewhere you hear every step, and silence isn't left standing
     advance(1)
     eq((sent()), "C  > Lyra-Lock, R Booty Bay~7000~0 > Mia-Lock", "told, and the next one asked")
     eq(ride.state .. " " .. ride.fare .. " " .. tostring(ride.via), "searching 8000 nil", "as you asked it")
-    eq(heard(), "Lyra Lock didn't come through.")
+    eq(heard(), "Lyra Lock didn't come through. | Asking Mia Lock on Wuber, for 70s.")
     eq((B.Next(ride)), false, "nobody has said yes")
 
     local seen = false
@@ -2746,6 +2746,113 @@ test("only SideQuest members without the Companion are told about it", function(
     _G.SideQuestCompanionInbox, _G.SideQuestDrivers = nil, { v = 1 }
     eq(E.WantsCompanion(), false, "so is its list")
     _G.SideQuestDrivers, inGuild, guildName = nil, false, nil
+end)
+
+test("with no fare typed, sellers elsewhere are asked in turn, up to your limit, without a click", function()
+    local sent, says, warlock = bookingSetup(86000, "9000")
+    warlock("Mia-Lock", "20000")
+    warlock("Dear-Lock", "90000")
+    local B = ns.Booking
+    eq(B.Limit(), 50000, "5g unless you say otherwise")
+    local p, asks = B.First({ service = "summon", to = BOOTY_BAY }, B.Limit())
+    eq(p.key .. " " .. asks, "Lyra-Lock 9000")
+    HH.Request(3000, BOOTY_BAY, "summon", nil, B.Limit())
+    advance(1)
+    local text, id = sent()
+    eq(text, "R Booty Bay~9000~0 > Lyra-Lock", "over the fare, within the limit")
+    says("N~1~" .. id .. "~busy")
+    text, id = sent()
+    eq(text, "R Booty Bay~20000~0 > Mia-Lock")
+    says("N~1~" .. id .. "~busy")
+    eq((sent()), "", "9g is yours to decide")
+    eq(E.Seller(E.Wanted(HH.Ride()), "Dear-Lock").key, "Dear-Lock", "but she's there to book")
+    HH.Cancel()
+    advance(1)
+    sent()
+    HH.Request(3000, BOOTY_BAY, "summon")
+    advance(1)
+    eq((sent()), "", "a fare you typed is the limit")
+    HH.Cancel()
+    playerAt = nil
+end)
+
+test("Wuber's own adverts in chat are booked, not whispered", function()
+    netLogin(87000)
+    ns.Places.Reset()
+    playerAt = { map = GOLDSHIRE.map, x = GOLDSHIRE.x, y = GOLDSHIRE.y }
+    E.Heard("Doc-Mage", "[Wuber Eats] Conjured food & water, up to 6 stacks for 1g. I come to you. Whisper me.",
+        "Trade", HH.Now())
+    E.Heard("Sum-Lock", "[Wuber] Selling summons to Booty Bay, 1g. Whisper me", "Trade", HH.Now())
+    local o = D.Food({ water = 2, bread = 0 }, HH.Here(), UnitLevel("player"))
+    local p, asks = E.Seller(o)
+    eq(p.key .. " " .. p.from .. " " .. asks, "Doc-Mage Wuber 10000", "1g for the order, not for a stack")
+    sentAddon = {}
+    HH.Request(o.fare, nil, "food", o.order, ns.Booking.Limit())
+    advance(1)
+    local text = sentAddon[#sentAddon]
+    for _, s in ipairs(sentAddon) do
+        text = s.prefix == "WUBER" and s or text
+    end
+    assert(text.text:find("^O~1~o~e1~%a+~%d+~wx2~") and text.target == "Doc-Mage", text.text)
+    HH.Cancel()
+    sentAddon = {}
+    HH.AskDuty()
+    advance(1)
+    local lock = false
+    for _, s in ipairs(sentAddon) do
+        lock = lock or s.text == "Q~1~0" and s.target == "Sum-Lock"
+    end
+    eq(lock, true, "the Warlock is asked what he charges and where he is")
+    playerAt = nil
+end)
+
+test("everyone's rank, trips and stars show, from their own addon and from Hitchhiker", function()
+    local heard = netLogin(88000)
+    ns.Places.Reset()
+    playerAt = { map = GOLDSHIRE.map, x = GOLDSHIRE.x, y = GOLDSHIRE.y }
+    local function wuber(...)
+        HH.CommHandlers.CHAT_MSG_ADDON("WUBER", table.concat({ ... }, "~"), "CHANNEL", "Lyra-Lock", "", 0, 8,
+            "WuberLiftA")
+    end
+    local function short(key, service)
+        local out = {}
+        for i, s in ipairs(E.Standing(key, service)) do
+            out[i] = s[1]
+        end
+        return table.concat(out, ", ")
+    end
+    wuber("D", "1", "Booty Bay", "1434", "500", "500", "6000", "", "open", "3", "4", "A", "2.9.14", "", "", "", "", "",
+        "", "", "", "", "", "59")
+    eq(short("Lyra-Lock", "summon"), "Black Cab (59)")
+    eq(E.About("Lyra-Lock"), "Black Cab on Wuber, 59 summons")
+    wuber("E", "1", "e1", "1", "A", "r", "0", "3000", "1453", "3", "77")
+    eq(short("Lyra-Lock", "food"), "Muffin Mule (15+)")
+    eq(E.About("Lyra-Lock", "food"), "Muffin Mule on Wuber, 15+ deliveries")
+    wuber("D", "1", "Booty Bay", "1434", "500", "500", "6000", "", "open", "3", "4", "A", "2.9.14")
+    eq(short("Lyra-Lock", "summon"), "", "nothing said, nothing shown")
+
+    HH.db.settings.fromTest = nil
+    _G.HitchhikerAPI.AddSource({ key = "Test", name = "Test Taxi", prefix = "TTAXI", read = function()
+        return { { service = "portal", portals = { [1453] = 5000 }, stars = "4.3", rated = "12" } }
+    end })
+    HH.CommHandlers.CHAT_MSG_ADDON("TTAXI", "hi", "WHISPER", "Tess-Mage")
+    eq(short("Tess-Mage", "portal") .. " / " .. E.About("Tess-Mage"),
+        "4.3 stars (12) / 4.3 stars from 12 on Test Taxi")
+    table.remove(E.SOURCES)
+
+    -- Hitchhiker's own: trips you've driven go out with your duty message.
+    HH.Worked(0, 100, 30)
+    eq(HH.Trips(), 30)
+    eq(table.concat({ HH.RankOf(30) }, " "), "Navigator Trailblazer 100")
+    eq(table.concat({ HH.RankOf(5000) }, " "), "Legend of the Road")
+    heard("Nyla-Mage", { kind = "H", id = "0", services = { ride = true }, faction = "A", level = 60, trips = 30,
+        at = GOLDSHIRE })
+    eq(short("Nyla-Mage", "ride"), "Navigator (30)")
+    eq(E.About("Nyla-Mage"), "Navigator on Hitchhiker, 30 trips")
+    local old = P.Encode({ kind = "H", id = "0", services = { ride = true }, at = GOLDSHIRE }):gsub("~%d+$", "")
+    local m = P.Decode(old)
+    eq(m.at.map .. " " .. tostring(m.trips), GOLDSHIRE.map .. " nil", "an older copy is still understood")
+    playerAt = nil
 end)
 
 test("with Wuber installed too, nothing changes but that its riders can come to you", function()

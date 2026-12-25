@@ -636,7 +636,8 @@ local function update(card)
         card.line:SetText(line)
         local partner = ""
         if ride.partner then
-            local rep = (not ride.test or ride.sample) and HH.Reputation(ride.partner)
+            local rep = (not ride.test or ride.sample) and (ride.role == "rider"
+                and E.About(ride.partner, ride.service) or HH.Reputation(ride.partner))
             partner = W.Color("title", HH.Display(ride.partner)) .. (rep and ("  \194\183  " .. rep) or "")
                 .. ((ride.paid or 0) > 0 and ("  \194\183  paid " .. HH.Money(ride.paid)) or "")
         end
@@ -833,9 +834,10 @@ local function tellSellers()
         told, tellings = { ride = ride.id }, 0
     end
     for _, p in ipairs(E.Sellers(E.Wanted(ride))) do
-        if not told[p.key] and tellings < PINGS and not (ride.tried and ride.tried[p.key]) then
+        local _, asks = E.Seller(E.Wanted(ride), p.key)
+        if not told[p.key] and tellings < PINGS and not (ride.tried and ride.tried[p.key])
+            and not (B.Can(p, asks) and asks <= B.UpTo(ride)) then -- else they're asked without you
             told[p.key], tellings = true, tellings + 1
-            local _, asks = E.Seller(E.Wanted(ride), p.key)
             HH.Print(("%s sells it %s %s%s. %s them from the card."):format(HH.Display(p.key),
                 p.from == "chat" and "in" or "on", p.source, asks and " for " .. HH.Money(asks) or "",
                 B.Can(p, asks) and "Book" or "Whisper"))

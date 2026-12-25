@@ -93,6 +93,29 @@ function HH.Worked(seconds, copper, trips)
     end
 end
 
+--- The trips you've driven for others, on any of your characters.
+function HH.Trips()
+    local n = 0
+    for _, e in pairs(work().hours) do
+        n = n + e.trips
+    end
+    return n
+end
+
+-- What a driver, Mage or Warlock is called on Hitchhiker after so many trips.
+HH.RANKS = { { 0, "Newcomer" }, { 1, "Thumb Up" }, { 5, "Backpacker" }, { 25, "Navigator" }, { 100, "Trailblazer" },
+    { 250, "Road Captain" }, { 1000, "Legend of the Road" } }
+
+--- The rank for `trips`, and the next one's name and trips (nil at the top).
+function HH.RankOf(trips)
+    local at = 1
+    for i, rank in ipairs(HH.RANKS) do
+        at = trips >= rank[1] and i or at
+    end
+    local after = HH.RANKS[at + 1]
+    return HH.RANKS[at][2], after and after[2], after and after[1]
+end
+
 local function perHour(e)
     return e.on > 0 and e.gold / e.on * 3600 or 0
 end

@@ -59,6 +59,7 @@ local LETTERS = { "ride", "portal", "summon", "food" } -- the order they're writ
 P.BROADCAST = { R = true, G = true, V = true, Y = true, K = true, B = true, H = true, Q = true }
 P.MAX_CAST = 60 -- seconds a C may announce
 P.MAX_PACE = 1800 -- seconds an H may say its summons take
+P.MAX_TRIPS = 99999 -- trips an H may say its sender has driven
 P.MAX_NAMES = 6 -- names one N carries
 P.ROLES = { D = true, R = true }
 P.MAX_ETA = 6 * 3600
@@ -200,6 +201,7 @@ function P.Encode(m)
         for _, v in ipairs(point(m.at)) do
             f[#f + 1] = v
         end
+        f[#f + 1] = tostring(int(m.trips, 0, P.MAX_TRIPS) or 0) -- copies before this one stop reading at the place
     elseif m.kind == "V" or m.kind == "Y" or m.kind == "K" or m.kind == "B" then
         local who = P.ValidWho(m.who)
         if not who then
@@ -315,6 +317,7 @@ function P.Decode(text)
         m.conjures = (f[13] or ""):match("^%d%d$") or "00"
         m.pace = int(f[14], 0, P.MAX_PACE) or 0
         m.at = readPoint(f, 15)
+        m.trips = int(f[19], 0, P.MAX_TRIPS) -- nil from a copy that doesn't say
         if not m.at then
             return nil
         end

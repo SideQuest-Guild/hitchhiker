@@ -37,12 +37,12 @@ S.RIDERS = {
 -- On duty now. offset: map fractions from where you stand; place: somewhere else. cities: how many portals.
 S.DUTY = {
     { key = "Nyla-Swiftwind", level = 60, services = { ride = true, portal = true, food = true },
-        offset = { 0.02, 0.03 }, cities = 3, portalPrice = 5000, conjures = "76", foodPrice = 1000 },
+        offset = { 0.02, 0.03 }, cities = 3, portalPrice = 5000, conjures = "76", foodPrice = 1000, trips = 41 },
     { key = "Orla-Spellwright", level = 46, services = { portal = true, food = true }, offset = { -0.06, 0.02 },
-        cities = 2, portalPrice = 6500, conjures = "55", foodPrice = 800, ahead = 1 },
-    { key = "Corin-Valebright", level = 60, services = { ride = true }, offset = { 0.08, -0.06 } },
+        cities = 2, portalPrice = 6500, conjures = "55", foodPrice = 800, ahead = 1, trips = 6 },
+    { key = "Corin-Valebright", level = 60, services = { ride = true }, offset = { 0.08, -0.06 }, trips = 0 },
     { key = "Vex-Hollowgrave", level = 60, services = { summon = true }, helpers = 2, summonPrice = 10000, pace = 75,
-        place = { map = 1428, x = 0.29, y = 0.38, text = "Blackrock Mountain, Burning Steppes" } },
+        trips = 132, place = { map = 1428, x = 0.29, y = 0.38, text = "Blackrock Mountain, Burning Steppes" } },
     { key = "Sable-Nightthorn", level = 57, services = { summon = true }, helpers = 2, summonPrice = 8000,
         place = { map = 1434, x = 0.27, y = 0.77, text = "Booty Bay, Stranglethorn Vale" } },
     { key = "Dorn-Ashgrave", level = 49, services = { summon = true }, helpers = 1, summonPrice = 7500,
@@ -52,10 +52,12 @@ S.DUTY = {
 -- Heard elsewhere: in chat, and on Wuber.
 S.ELSEWHERE = {
     { key = "Garnet-Ashwick", service = "summon", side = "sell", price = 6000, pace = 95, source = "Wuber",
-        helpers = 2, trips = 59, to = { map = 1421, x = 0.44, y = 0.68, text = "Shadowfang Keep, Silverpine Forest" } },
+        helpers = 2, trips = 59, rank = "Black Cab",
+        to = { map = 1421, x = 0.44, y = 0.68, text = "Shadowfang Keep, Silverpine Forest" } },
     { key = "Hobb-Tanglebeard", service = "portal", side = "sell", price = 4000, source = "Trade", city = true,
         line = "WTS ports all cities 40s pst" },
-    { key = "Wynn-Copperpot", service = "food", side = "sell", price = 3000, ranks = "77", source = "Wuber" },
+    { key = "Wynn-Copperpot", service = "food", side = "sell", price = 3000, ranks = "77", source = "Wuber",
+        rank = "Crumb Courier", atLeast = 5 },
     { key = "Pell-Marlowe", service = "portal", side = "buy", price = 4500, source = "Trade", city = true,
         line = "WTB port 45s, at the bank" },
     { key = "Runa-Skyfall", service = "summon", side = "buy", source = "General", line = "anyone summoning here?" },
@@ -218,6 +220,7 @@ function S.Load()
             helpers = d.helpers or 0, portalPrice = d.portalPrice or 0, summonPrice = d.summonPrice or 0,
             foodPrice = d.foodPrice or 0, conjures = d.conjures or "00", pace = d.pace or 0,
             cities = d.cities and cityLetters():sub(1, d.cities) or "", at = d.place or spot(here, d.offset),
+            trips = d.trips,
         }, now, true)
     end
 
@@ -230,7 +233,8 @@ function S.Load()
         E.Sample({ key = p.key, service = p.service, side = p.side, price = p.price, pace = p.pace, source = p.source,
             from = p.source == "Wuber" and "Wuber" or "chat", ranks = p.ranks, map = p.ranks and here.map,
             at = p.ranks and HH.MapName(here.map),
-            to = p.to, line = p.line, helpers = p.helpers, trips = p.trips, portals = portals, heard = now })
+            to = p.to, line = p.line, helpers = p.helpers, trips = p.trips, rank = p.rank, atLeast = p.atLeast,
+            portals = portals, heard = now })
     end
 
     -- What driving has earned you.

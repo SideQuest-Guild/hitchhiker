@@ -3,9 +3,10 @@
 -- request it understands, in a hidden whisper, and what it answers moves your ride card like a Hitchhiker driver's
 -- words would. Nobody types anything.
 --
---   request   Your request goes out on Hitchhiker as always. While nobody there takes it, B.Auto asks the cheapest
---             seller elsewhere who wants no more than your fare; one who asks more is only asked when you press Book.
---             One seller at a time, each once per request.
+--   request   Your request goes out on Hitchhiker as always. While nobody there takes it, B.Auto asks the sellers
+--             elsewhere, the cheapest first, up to what the request may cost (ride.upTo: a fare you typed is the limit,
+--             else the autoPay setting). One who asks more is only asked when you press Book. One seller at a time,
+--             each once per request. No gold moves by itself: you still type the fare into the trade.
 --   yes       The ride is theirs, at their price: the ride state machine hears it as an offer (HH.Inject), so
 --             Hitchhiker's own drivers are told it's taken. ride.via is the service's name from then on.
 --   food      The Mage has to find you, so while they're on their way each side tells the other where it is, and the
@@ -144,6 +145,7 @@ function B.Ask(p, fare)
         return false, HH.Display(p.key) .. " can't do this one after all."
     end
     allowed(src, p.service, true)
+    HH.Print(("Asking %s on %s, for %s."):format(HH.Display(p.key), src.name, HH.Money(fare)))
     HH.Fire("Changed")
     return true
 end
@@ -159,7 +161,7 @@ function B.Buy(p, o, fare, ride)
         local to = p.to or o.to
         picking = true
         local least = HH.MinFare(HH.Here(), to or HH.Here(), o.service, o.order) or 0
-        local ok, why = HH.Request(math.max(fare, least), to, o.service, o.order)
+        local ok, why = HH.Request(math.max(fare, least), to, o.service, o.order, B.Limit())
         picking = false
         if not ok then
             return false, why
@@ -168,7 +170,36 @@ function B.Buy(p, o, fare, ride)
     return B.Ask(p, fare)
 end
 
---- The next one worth asking without you: they want no more than you offered.
+--- The most a request may cost without asking you, when you name no fare yourself.
+function B.Limit()
+    return HH.db.settings.autoPay
+end
+
+-- Whether a Mage as far as `p` may be sent for: on your continent, or we don't know where they are.
+local function near(p)
+    return p.map == nil or p.map == HH.Here().map or E.Continent(p.map) == E.Continent(HH.Here().map)
+end
+
+--- The seller who'd be asked first without you for option `o`, and their price: the cheapest (for food, those in your
+--- zone before the rest) who takes bookings and wants no more than `limit`, none of `tried`. Nil when there's none.
+function B.First(o, limit, tried)
+    limit = math.min(limit, HH.Readable(GetMoney()) or 0)
+    for _, p in ipairs(E.Sellers(o)) do
+        local asks = E.Asks(p, o)
+        if B.Can(p, asks) and asks <= limit and not (tried and tried[p.key]) and not HH.IsSample(p.key)
+            and (p.service ~= "food" or near(p)) then
+            return p, asks
+        end
+    end
+    return nil
+end
+
+--- What `ride` may cost without asking you.
+function B.UpTo(ride)
+    return math.max(ride.fare or 0, ride.upTo or 0)
+end
+
+--- Asks the next one, when there's nobody to wait for.
 function B.Auto()
     local ride = HH.Ride()
     if booking or picking or not ride or ride.role ~= "rider" or ride.state ~= "searching" or ride.test
@@ -176,14 +207,9 @@ function B.Auto()
         or #D.Takers(ride.service) > 0 and HH.Now() - ride.created < B.PATIENCE then
         return
     end
-    local o, zone = E.Wanted(ride), HH.Here().map
-    for _, p in ipairs(E.Sellers(o)) do
-        local asks = E.Asks(p, o)
-        if B.Can(p, asks) and asks <= ride.fare and not (ride.tried and ride.tried[p.key])
-            and not HH.IsSample(p.key) and (p.service ~= "food" or p.map == zone) then -- no Mage from across the world
-            B.Ask(p, asks)
-            return
-        end
+    local p, asks = B.First(E.Wanted(ride), B.UpTo(ride), ride.tried)
+    if p then
+        B.Ask(p, asks)
     end
 end
 

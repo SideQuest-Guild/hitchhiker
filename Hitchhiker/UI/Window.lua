@@ -240,18 +240,24 @@ local function peopleTooltip(owner, list, seller)
             parts[#parts + 1] = p.ahead == 1 and "1 rider first" or p.ahead .. " riders first"
         end
         GameTooltip:AddLine(table.concat(parts, "  \194\183  "), 1, 1, 1)
-        local rep = HH.Reputation(p.key)
-        if rep then
-            GameTooltip:AddLine("   " .. rep, 0.7, 0.7, 0.7)
+        local about = E.About(p.key)
+        if about then
+            GameTooltip:AddLine("   " .. about, 0.7, 0.7, 0.7, true)
         end
     end
     if seller then
         GameTooltip:AddLine(("%s, %s, %s ago"):format(HH.Display(seller.key), from(seller),
             HH.Ago(HH.Now() - seller.heard)), 1, 1, 1)
+        local about = E.About(seller.key, seller.service)
+        if about then
+            GameTooltip:AddLine(about, 0.7, 0.7, 0.7, true)
+        end
         if seller.line then
             GameTooltip:AddLine("\"" .. seller.line .. "\"", 0.7, 0.7, 0.7, true)
         end
-        GameTooltip:AddLine("Not on Hitchhiker: you whisper them, and settle it between you.", 0.7, 0.7, 0.7, true)
+        if not B.Can(seller, 0) then
+            GameTooltip:AddLine("Not on Hitchhiker: you whisper them, and settle it between you.", 0.7, 0.7, 0.7, true)
+        end
     end
     GameTooltip:Show()
 end
@@ -272,6 +278,7 @@ local HOW = {
     summon = "Stay put: your Warlock invites you, then summons you. Pay by trade when you land.",
     food = "Your Mage conjures it, brings it to where you are now, and trades it for the fare.",
 }
+local AUTO = "Asks sellers in turn, up to %s. Or type a fare."
 local ASK = { ride = "Request ride", portal = "Request portal", summon = "Request summon", food = "Order" }
 
 -- What the fare box asks for: what's typed, or the option's price when it's empty. Nil when it isn't money.
@@ -281,6 +288,15 @@ local function typedFare(c, o)
         return o.fare
     end
     return HH.ParseMoney(typed)
+end
+
+-- When you've typed no fare: whom Order or Request asks first elsewhere, and their price. Nil when someone on
+-- Hitchhiker is on duty for it, or nobody elsewhere can be booked within your limit.
+local function first(c, o)
+    if c.fare:GetText() ~= "" or o.on > 0 then
+        return nil
+    end
+    return B.First(o, B.Limit())
 end
 
 local function request(c)
@@ -294,7 +310,7 @@ local function request(c)
         W.Result(false, ("You only have %s."):format(HH.Money(GetMoney())))
         return
     end
-    if W.Result(HH.Request(fare, o.to, o.service, o.order)) then
+    if W.Result(HH.Request(fare, o.to, o.service, o.order, c.fare:GetText() == "" and B.Limit() or nil)) then
         window:Hide()
     end
 end
@@ -343,17 +359,23 @@ end
 local function showCheckout(c, o)
     c.option = o
     local fare = typedFare(c, o)
+    local auto, price = first(c, o)
     if c.fare.hint then -- flat themes: the price shows in grey in the empty box, and is what an empty box pays
-        c.fare.hint:SetText(HH.Money(o.fare))
+        c.fare.hint:SetText(HH.Money(price or o.fare))
     end
     local ok = fare ~= nil and o.min ~= nil and fare >= o.min
-    if fare and ok and o.on > 0 and fare < o.fare then
+    if auto then
+        c.fareHint:SetText(AUTO:format(HH.Money(B.Limit())))
+    elseif fare and ok and o.on > 0 and fare < o.fare then
         c.fareHint:SetText(W.Color("negative", ("Nobody on duty does it for less than %s."):format(
             HH.Money(o.fare))))
     else
         c.fareHint:SetText(o.min and FLOOR[o.service]:format(HH.Money(o.min)) or o.why or "")
     end
     local seller, asks = E.Seller(o, pickedSeller)
+    if auto and not pickedSeller then -- the big button asks them all in turn
+        seller, asks = nil, nil
+    end
     c.seller, c.asks = seller, asks
     c.how:SetText(HOW[o.service])
 
@@ -362,7 +384,7 @@ local function showCheckout(c, o)
     c.ask:SetEnabled(ride == nil and ready and ok and not o.why)
     c.ask:SetWidth(seller and (width - 8) / 2 or width)
     c.ask:SetText(ride and "You already have a ride going" or not ready and "Connecting to other players..."
-        or fare and ("%s \194\183 %s"):format(ASK[o.service], HH.Money(fare)) or ASK[o.service])
+        or fare and ("%s \194\183 %s"):format(ASK[o.service], HH.Money(price or fare)) or ASK[o.service])
     c.other:SetShown(seller ~= nil)
     if seller then
         local books = B.Can(seller, asks)
@@ -440,8 +462,8 @@ local function details(row)
     if (row.ahead or 0) > 0 then
         out[#out + 1] = row.ahead .. " waiting"
     end
-    if (row.trips or 0) > 0 then
-        out[#out + 1] = people(row.trips, "trip", "trips")
+    for _, s in ipairs(E.Standing(row.person and row.person.key or row.key, row.service)) do
+        out[#out + 1] = s[1]
     end
     return out
 end
@@ -697,7 +719,7 @@ local function showChoice(r, c)
         r:SetGlyph(c.service)
         r.name:SetText(HH.Display(p.key))
         local parts = details({ service = c.service, person = p, helpers = p.helpers, ahead = p.ahead,
-            trips = p.trips })
+            key = p.key })
         if p.at then
             parts[#parts + 1] = "in " .. p.at
         end
@@ -819,14 +841,15 @@ local function showTrip(page, here)
     local hint, on, text = "", true
     if asksAll then
         local fare = typedFare(trip, o)
+        local auto, price = first(trip, o)
         if trip.fare.hint then -- flat themes: the price shows in grey in the empty box, and is what an empty box pays
-            trip.fare.hint:SetText(HH.Money(o.fare))
+            trip.fare.hint:SetText(HH.Money(price or o.fare))
         end
         local ok = fare ~= nil and o.min ~= nil and fare >= o.min
-        hint = fare and ok and o.on > 0 and fare < o.fare
+        hint = auto and AUTO:format(HH.Money(B.Limit())) or fare and ok and o.on > 0 and fare < o.fare
             and W.Color("negative", ("Nobody on duty does it for less than %s."):format(HH.Money(o.fare)))
             or o.min and FLOOR[o.service]:format(HH.Money(o.min)) or ""
-        text = fare and ("%s \194\183 %s"):format(ASK[o.service], HH.Money(fare)) or ASK[o.service]
+        text = fare and ("%s \194\183 %s"):format(ASK[o.service], HH.Money(price or fare)) or ASK[o.service]
         on = ok
     elseif o then
         local books = B.Can(current.p, current.asks)
@@ -1402,7 +1425,9 @@ local function showWork(work, earned)
     work.stats[1]:SetText(HH.Money(earned.today.gold))
     work.stats[2]:SetText(HH.Money(earned.week.gold))
     work.stats[3]:SetText(HH.Money(math.floor(earned.all.rate / 100) * 100))
-    work.trips:SetText(("%d trips in all%s"):format(earned.all.trips,
+    local rank, after, at = HH.RankOf(earned.all.trips)
+    work.trips:SetText(("%s, %s%s%s"):format(rank, people(earned.all.trips, "trip", "trips"),
+        after and (" (%d to %s)"):format(at - earned.all.trips, after) or "",
         earned.best and ", best around " .. clockHour(earned.best) or ""))
     local most = earned.best and earned.hours[earned.best] or 1
     for hour, bar in pairs(work.bars) do
@@ -1599,6 +1624,15 @@ local function buildSettings(page)
     if E.API() then
         under(W.Check(page, "Take Wuber's riders on duty", "wuberRiders", E.Bridge), #E.SOURCES)
     end
+    local limit = W.Label(page, "body")
+    limit:SetPoint("TOPLEFT", 22, top - 22 - step - math.ceil(#page.sources / 2) * step - 8)
+    limit:SetText("Book their sellers for me, up to")
+    page.limit = W.EditBox(page, 84, 12, "never")
+    page.limit:SetPoint("LEFT", limit, "RIGHT", 12, 0)
+    page.limit:HookScript("OnEditFocusLost", function(self)
+        HH.db.settings.autoPay = HH.ParseMoney(self:GetText()) or 0
+        HH.Fire("Changed")
+    end)
 end
 
 updaters.Settings = function(page)
@@ -1609,6 +1643,10 @@ updaters.Settings = function(page)
     local picked = HH.db.settings.theme
     for _, r in ipairs(page.themes) do
         r:SetChecked(r.key == picked)
+    end
+    if not page.limit:HasFocus() then
+        local copper = HH.db.settings.autoPay
+        page.limit:SetText(copper > 0 and HH.Money(copper) or "")
     end
     for _, check in ipairs(page.sources) do
         check:SetEnabled(HH.db.settings.elsewhere)

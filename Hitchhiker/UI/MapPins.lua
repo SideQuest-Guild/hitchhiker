@@ -207,6 +207,10 @@ local function peopleLines(stop)
             HH.Display(p.row.key)), money(p.price) .. (p.row.busy and ", busy" or ""), c[1], c[2], c[3], 1, 1, 1)
         GameTooltip:AddLine("  " .. from(p.row) .. (p.row.pace and ", usually " .. HH.Duration(p.row.pace) or ""), 0.7,
             0.7, 0.7)
+        local about = ns.Elsewhere.About(p.row.key, p.row.service)
+        if about then
+            GameTooltip:AddLine("  " .. about, 0.7, 0.7, 0.7, true)
+        end
     end
 end
 
@@ -273,7 +277,11 @@ local function drawCard(card)
     card.title:SetText((service == "portal" and "Portal to " or "Summon to ") .. HH.ShortName(to))
     local quick = best.row.seconds and HH.Duration(best.row.seconds):gsub("^%l", string.upper) .. ". " or ""
     card.line:SetText(quick .. card.compare(to))
-    card.who:SetText(("%s, %s"):format(HH.Display(best.row.key), from(best.row)))
+    local about = { ("%s, %s"):format(HH.Display(best.row.key), from(best.row)) }
+    for _, s in ipairs(ns.Elsewhere.Standing(best.row.key, best.row.service)) do
+        about[#about + 1] = s[1]
+    end
+    card.who:SetText(table.concat(about, "  \194\183  "))
 
     local books = best.row.person and B.Can(best.row.person, best.price)
     local asks = best.price and HH.Money(best.price) or "ask the price"

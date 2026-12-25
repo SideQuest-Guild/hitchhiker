@@ -221,6 +221,7 @@ function R.Request(st, req, now)
         service = req.service or "ride",
         order = req.order,
         fare = req.fare,
+        upTo = req.upTo, -- the most you'd pay someone elsewhere (Booking.lua)
         from = req.from,
         to = req.to,
         faction = req.faction,

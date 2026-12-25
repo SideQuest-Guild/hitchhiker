@@ -35,7 +35,7 @@ function D.Heard(sender, m, now, sample)
             key = sender, services = m.services, faction = m.faction, level = m.level, ahead = m.ahead,
             busy = m.ahead > 0, helpers = m.helpers, portalPrice = m.portalPrice, summonPrice = m.summonPrice,
             foodPrice = m.foodPrice, cities = m.cities, conjures = m.conjures, pace = m.pace > 0 and m.pace or nil,
-            at = m.at, heard = now, sample = sample,
+            at = m.at, trips = m.trips, heard = now, sample = sample,
         }
     end
     HH.Fire("Duty")
@@ -51,6 +51,11 @@ end
 --- Whether `key` told us they're on duty.
 function D.Knows(key)
     return entries[key] ~= nil
+end
+
+--- How many trips `key`, on duty, says they've driven. Nil when they don't say.
+function D.Trips(key)
+    return entries[key] and entries[key].trips
 end
 
 --- Up to `max` names of those on duty who told us so themselves, for a player who asked: never blocked, banned, made-up
@@ -300,6 +305,7 @@ local function duty()
     m.conjures = m.services.food and S.MyConjures() or "00"
     m.pace = m.services.summon and HH.Pace() or 0
     m.at = HH.Here()
+    m.trips = HH.Trips()
     return m
 end
 
