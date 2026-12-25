@@ -21,6 +21,14 @@ local client = {
     "Polestar", -- travel estimates (Travel.lua; Polestar is optional)
     "GetPlayerFacing", "WorldMapFrame", "hooksecurefunc", "ShowUIPanel", -- the driver's arrow, the map overlay
     "JoinTemporaryChannel", "LeaveChannelByName", "GetChannelList", -- the ride channel, kept behind General
+    "C_RestrictedActions", -- joins wait while the game blocks them
+    "GetNumDisplayChannels", "GetChannelDisplayInfo", "GetSelectedDisplayChannel", "SetSelectedDisplayChannel",
+    "IsInGuild", "GetGuildInfo", "UnitGUID", "ERR_CHAT_PLAYER_NOT_FOUND_S", -- whispering when the channel is mute
+    "C_Spell", "C_Item", "C_SummonInfo", "C_TaxiMap", "C_EncounterJournal", "IsInRaid", "UnitIsUnit", "UnitIsConnected",
+    "UnitIsVisible", "UnitAffectingCombat", "PlayerCanTeleport", -- portals, summons and places
+    "C_AddOns", "TomTom", "Questie", "UnitOnTaxi", "TaxiFrame", "TaxiRouteMap", "NumTaxiNodes", "TaxiNodeName",
+    "TaxiNodeGetType", "IsResting", -- other addons, arrows, the flight map
+    "GetTradeTargetItemLink", "GetTradePlayerItemLink", "GetTradeTargetItemInfo", "GetTradePlayerItemInfo", -- food
 }
 
 read_globals = {
@@ -42,3 +50,8 @@ files["tests/"] = { globals = client }
 files["tests/"].globals[#client + 1] = "SlashCmdList"
 files["tests/"].globals[#client + 2] = "StaticPopupDialogs"
 files["tests/"].globals[#client + 3] = "UISpecialFrames"
+-- The preview is a whole fake client: it defines the globals the addon reads.
+files["tests/preview/"] = { global = false, max_line_length = false, unused = false }
+exclude_files[#exclude_files + 1] = "tests/preview/methods.lua" -- generated
+exclude_files[#exclude_files + 1] = "tests/preview/fonts.lua"
+exclude_files[#exclude_files + 1] = "tests/preview/world.lua"

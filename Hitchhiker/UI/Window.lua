@@ -1,29 +1,40 @@
 -- Hitchhiker/UI/Window.lua
 -- The main window (/hh, the minimap button, or the addon compartment), in tabs:
---   Ride      ask for a ride: where to, and the fare you'll pay the driver by trade at the end.
---   Drive     turn driving on, filter what pops up, and take any open request from the list.
---   History   past rides: rate, report, copy the log, block or unblock.
---   Settings  the look (theme), the driver's arrow and map line, and the minimap button.
---   Debug     developer accounts only: developer mode, the test ride, and every message in and out.
+--   Ride      where to, then who: everyone who can take you there, on Hitchhiker or heard elsewhere (Elsewhere.lua),
+--             with what each costs and takes, asking everyone, and getting there on your own (an arrow). Before you
+--             pick a place it lists where someone can take you right now, by continent, cities, then zones.
+--   Drive     what today brought, go on duty, say what you offer and for how much, and take any open request.
+--   History   what driving earns you, and past rides: rate, report, copy the log, block or unblock.
+--   Settings  the look (theme), the moving route, the driver's arrow and map line, the maps, the minimap button, and
+--             which other services to listen to.
+--   Debug     developer accounts only: developer mode, the test ride, what every service brings in, and every message
+--             in and out.
 --   Admin     developer accounts and admin characters: every player's public rating, each report and payment as
 --             both sides' copies saw it, and bans (which only count from an admin character, HH.ADMINS).
 -- The ride itself runs on the ride card (Card.lua).
 
 local _, ns = ...
 local HH, W, T = ns.HH, ns.W, ns.Theme
+local R, S, D, L = ns.Rides, ns.Services, ns.Directory, ns.Places
+local E, M, B = ns.Elsewhere, ns.Routes, ns.Booking
 
-local ROW = 26
+local ROW = 26 -- a line of the Admin tab's list
 local window, tab, pickTab
 local pages, updaters, tabNames = {}, {}, {}
-local dest -- the destination: the map pin picked with "Use map pin" (a place), named by what's typed in the box
+local dest -- where to: a place
+local chosen -- the choice picked for it (an id of choices()), or nil for the first
+local pickedSeller -- whom you picked food from, when they aren't on Hitchhiker: a key
+local filter -- the service the list of people is narrowed to, or nil
+local ordering = false -- the food and water panel is up...
+local order = { water = 1, bread = 1 } -- ...asking for this
 local requestRows, historyRows = {}, {}
 local selected -- the history ride picked
 
 local function size()
     if W.Flat() then
-        return 620, 520
+        return 620, 700
     end
-    return 580, 450
+    return 580, 584
 end
 
 local function contentWidth()
@@ -31,140 +42,1020 @@ local function contentWidth()
 end
 
 ---------------------------------------------------------------------------
--- Ride tab
+-- Ride tab: where to
 ---------------------------------------------------------------------------
 
-local function buildRide(page)
-    local flat, width = W.Flat(), contentWidth()
+local SUGGESTIONS = 6
 
-    local intro = W.Label(page, flat and "heading" or "body")
-    intro:SetPoint("TOPLEFT", 0, 0)
-    intro:SetWidth(width)
-    intro:SetText(flat and "Where to?" or ("Ask for a ride. Hitchhiker drivers get a popup, and the first to take it "
-        .. "comes to you. You pay the driver yourself, by trade, when you get there."))
+--- Go to `place` (nil: nowhere yet), by `service` (nil: the best on offer), from `seller` (nil: the cheapest).
+local function setDest(page, place, service, seller)
+    dest, chosen, pickedSeller, ordering = place, service and (seller or "") .. service, nil, false
+    page.to:SetText(place and place.text or "")
+    page.to:ClearFocus()
+    page.trip.fare:SetText("")
+    updaters.Ride(page)
+end
 
-    -- The route: your pickup (dot) and where to (square).
-    local box = W.Inset(page)
-    box:SetPoint("TOPLEFT", 0, flat and -28 or -44)
-    box:SetSize(width, flat and 104 or 84)
-    local th = W.Theme()
-    local c = flat and th.text or { 1, 0.82, 0 }
-    local dot = W.Icon(box, "dot", 10, c)
-    dot:SetPoint("TOPLEFT", 16, flat and -22 or -18)
-    local pickupLabel = W.Label(box, "muted")
-    pickupLabel:SetPoint("LEFT", dot, "RIGHT", 12, 0)
-    pickupLabel:SetText("Pickup")
-    page.pickup = W.Label(box, "body")
-    page.pickup:SetPoint("LEFT", pickupLabel, "LEFT", 70, 0)
-    local square = W.Icon(box, "square", 12, c)
-    square:SetPoint("TOPLEFT", 15, flat and -68 or -54)
-    local line = box:CreateTexture(nil, "ARTWORK")
-    line:SetColorTexture(c[1], c[2], c[3], 0.5)
-    line:SetWidth(1)
-    line:SetPoint("TOP", dot, "BOTTOM", 0, -3)
-    line:SetPoint("BOTTOM", square, "TOP", 0, 3)
-    page.to = W.EditBox(box, width - 190, HH.MAX_TEXT, "Where to?")
-    page.to:SetPoint("LEFT", square, "RIGHT", flat and 10 or 18, 0)
+-- Order food and water (or stop: `on` false).
+local function setOrdering(page, on, seller)
+    dest, pickedSeller, ordering = nil, seller, on
+    page.to:SetText("")
+    page.to:ClearFocus()
+    page.order.fare:SetText("")
+    updaters.Ride(page)
+end
+
+local HUNGRY = { "food", "water", "bread", "drink", "eat", "mage food" }
+
+local function isHungry(text)
+    text = text:lower()
+    for _, word in ipairs(HUNGRY) do
+        if #text >= 3 and word:sub(1, #text) == text then
+            return true
+        end
+    end
+    return false
+end
+
+-- The list under the box: places by name as you type, your pin and last places before you do. Up, Down and Enter work.
+local function buildSuggestions(page)
+    local flat, th = W.Flat(), W.Theme()
+    local list = W.Panel(nil, page, "card")
+    list:SetFrameLevel(page:GetFrameLevel() + 20)
+    list:SetPoint("TOPLEFT", page.to, "BOTTOMLEFT", flat and 0 or -8, -4)
+    list:SetPoint("TOPRIGHT", page.to, "BOTTOMRIGHT", 0, -4)
+    list:EnableMouse(true)
+    list:Hide()
+    local height = flat and 34 or 26
+    list.rows = {}
+    for i = 1, SUGGESTIONS do
+        local r = CreateFrame("Button", nil, list)
+        r:SetHeight(height)
+        r:SetPoint("TOPLEFT", 6, -6 - (i - 1) * height)
+        r:SetPoint("RIGHT", -6, 0)
+        r.on = W.Fill(r, th.flat and th.input or { 0.35, 0.3, 0.1 }, th.flat and 6 or 0, "BACKGROUND", 2)
+        r.icon = W.Glyph(r, "place-pin", 18, th.muted)
+        r.icon:SetPoint("LEFT", 8, 0)
+        r.away = W.Label(r, "muted", "RIGHT")
+        r.away:SetPoint("RIGHT", -10, 0)
+        r.text = W.Label(r, "body")
+        r.text:SetPoint("LEFT", 36, 0)
+        r.text:SetPoint("RIGHT", r.away, "LEFT", -8, 0)
+        r.text:SetWordWrap(false)
+        r:SetScript("OnEnter", function()
+            list:Point(i)
+        end)
+        r:SetScript("OnClick", function()
+            list:Pick(i)
+        end)
+        list.rows[i] = r
+    end
+
+    function list:Point(i)
+        self.at = i
+        for n, r in ipairs(self.rows) do
+            r.on:SetShown(n == i)
+        end
+    end
+
+    function list:Pick(i)
+        local found = self.found and self.found[i]
+        if found and found.kind == "food" then
+            setOrdering(page, true)
+        elseif found then
+            setDest(page, found.kind == "flight" and L.Exact(found.place) or found.place, found.service, found.seller)
+        end
+    end
+
+    function list:Fill(text)
+        local room = self.named and SUGGESTIONS - 1 or SUGGESTIONS
+        local found = text == "" and L.Suggest(SUGGESTIONS) or L.Find(text, room)
+        if text ~= "" and self.named then -- a spot picked before you typed: the text can be its new name
+            local p = self.named
+            table.insert(found, #found + 1, {
+                kind = "pin", place = { map = p.map, x = p.x, y = p.y, text = HH.Clean(text) },
+                label = ("Call %s \"%s\""):format(HH.ShortName(p), HH.Clean(text)),
+            })
+        end
+        if isHungry(text) then
+            table.insert(found, 1, { kind = "food", label = "Food and water, brought to you" })
+            found[SUGGESTIONS + 1] = nil
+        end
+        self:List(found)
+    end
+
+    --- Shows `found`: rows as Places.lua's L.Find gives them, with the `service` and `seller` picking one means.
+    function list:List(found)
+        self.found = found
+        local here = HH.Here()
+        for i, r in ipairs(self.rows) do
+            local f = found[i]
+            r:SetShown(f ~= nil)
+            if f then
+                r.icon:SetTexture(HH.MEDIA .. (f.kind == "food" and "food" or "place-" .. f.kind))
+                r.icon:SetVertexColor(th.muted[1], th.muted[2], th.muted[3])
+                r.text:SetText(f.label or f.kind == "pin" and "Your map pin: " .. f.place.text or f.place.text)
+                local yards = f.place and HH.Yards(here, f.place)
+                r.away:SetText(yards and ("%d yd"):format(yards) or "")
+            end
+        end
+        self:Point(1)
+        self:SetHeight(12 + math.max(1, #found) * height)
+        self:SetShown(#found > 0)
+    end
+    page.list = list
+
     page.to:HookScript("OnTextChanged", function(self, user) -- hooked: the placeholder hint uses it too
-        if user and dest then
-            local name = HH.Clean(self:GetText())
-            dest.text = name ~= "" and name or dest.pinText -- typed over the pin: the same spot, your name for it
+        if user then
+            if dest then
+                list.named, dest = dest, nil -- the text no longer says where you're going
+                updaters.Ride(page)
+            end
+            list:Fill(self:GetText())
         end
     end)
-    local pin = W.Button(box, "Use map pin", 120, function()
+    page.to:HookScript("OnEditFocusGained", function(self)
+        list.named = nil
+        self:HighlightText()
+        list:Fill(dest and "" or self:GetText())
+    end)
+    page.to:HookScript("OnEditFocusLost", function(self)
+        self:HighlightText(0, 0)
+        C_Timer.After(0.15, function() -- a click on a row gets there first
+            if not self:HasFocus() then
+                list:Hide()
+            end
+        end)
+    end)
+    page.to:HookScript("OnArrowPressed", function(_, key)
+        local n = list.found and #list.found or 0
+        if n > 0 and (key == "UP" or key == "DOWN") then
+            list:Point((list.at - 1 + (key == "UP" and -1 or 1)) % n + 1)
+        end
+    end)
+    page.to:SetScript("OnEnterPressed", function(self)
+        if list:IsShown() then
+            list:Pick(list.at)
+        end
+        self:ClearFocus()
+    end)
+end
+
+---------------------------------------------------------------------------
+-- Ride tab: how
+---------------------------------------------------------------------------
+
+local function people(n, one, many)
+    return n == 1 and ("1 " .. one) or (n .. " " .. many)
+end
+
+local function from(p)
+    return (p.from == "chat" and "in " or "on ") .. p.source
+end
+
+-- Who's behind an option or a row, best first, as a tooltip: names, what others say, price and how long.
+local TOOLTIP_PEOPLE = 8
+
+local function peopleTooltip(owner, list, seller)
+    if not (list and list[1]) and not seller then
+        return
+    end
+    GameTooltip:SetOwner(owner, "ANCHOR_RIGHT")
+    if list and list[1] then
+        GameTooltip:AddLine("On duty now")
+    end
+    for i, p in ipairs(list or {}) do
+        if i > TOOLTIP_PEOPLE then
+            GameTooltip:AddLine(("and %d more"):format(#list - TOOLTIP_PEOPLE), 0.7, 0.7, 0.7)
+            break
+        end
+        local parts = { HH.Display(p.key) }
+        if p.price > 0 then
+            parts[#parts + 1] = HH.Money(p.price)
+        end
+        if p.pace then
+            parts[#parts + 1] = ("usually %s"):format(p.pace < 60 and "under a minute" or HH.Duration(p.pace))
+        end
+        if (p.ahead or 0) > 0 then
+            parts[#parts + 1] = p.ahead == 1 and "1 rider first" or p.ahead .. " riders first"
+        end
+        GameTooltip:AddLine(table.concat(parts, "  \194\183  "), 1, 1, 1)
+        local rep = HH.Reputation(p.key)
+        if rep then
+            GameTooltip:AddLine("   " .. rep, 0.7, 0.7, 0.7)
+        end
+    end
+    if seller then
+        GameTooltip:AddLine(("%s, %s, %s ago"):format(HH.Display(seller.key), from(seller),
+            HH.Ago(HH.Now() - seller.heard)), 1, 1, 1)
+        if seller.line then
+            GameTooltip:AddLine("\"" .. seller.line .. "\"", 0.7, 0.7, 0.7, true)
+        end
+        GameTooltip:AddLine("Not on Hitchhiker: you whisper them, and settle it between you.", 0.7, 0.7, 0.7, true)
+    end
+    GameTooltip:Show()
+end
+
+local function hideTooltip()
+    GameTooltip:Hide()
+end
+
+local FLOOR = {
+    ride = "At least %s for this trip. More is a tip up front.",
+    portal = "At least %s: the Mage's rune costs 20s of it.",
+    summon = "At least %s: it takes a Warlock and two helpers.",
+    food = "At least %s: 5s a stack.",
+}
+local HOW = {
+    ride = "Your driver invites you, comes to you and carries you there. Pay by trade when you arrive.",
+    portal = "Your Mage invites you and comes to you. Pay by trade, then step through the portal.",
+    summon = "Stay put: your Warlock invites you, then summons you. Pay by trade when you land.",
+    food = "Your Mage conjures it, brings it to where you are now, and trades it for the fare.",
+}
+local ASK = { ride = "Request ride", portal = "Request portal", summon = "Request summon", food = "Order" }
+
+-- What the fare box asks for: what's typed, or the option's price when it's empty. Nil when it isn't money.
+local function typedFare(c, o)
+    local typed = c.fare:GetText()
+    if typed == "" then
+        return o.fare
+    end
+    return HH.ParseMoney(typed)
+end
+
+local function request(c)
+    local o = c.option
+    local fare = typedFare(c, o)
+    if not fare then
+        W.Result(false, "The fare isn't an amount of gold. Try 50s or 1g 20s.")
+        return
+    end
+    if fare > (HH.Readable(GetMoney()) or 0) then
+        W.Result(false, ("You only have %s."):format(HH.Money(GetMoney())))
+        return
+    end
+    if W.Result(HH.Request(fare, o.to, o.service, o.order)) then
+        window:Hide()
+    end
+end
+
+-- The fare, the big button and what happens then, `y` down `c`: the end of the trip panel and of the food one. Next to
+-- the button, when someone elsewhere sells it too: that one, booked or whispered.
+local function buildCheckout(c, y)
+    local flat, width = W.Flat(), contentWidth()
+    local fareLabel = W.Label(c, "heading")
+    fareLabel:SetPoint("TOPLEFT", 0, -y - (flat and 8 or 3))
+    fareLabel:SetText("Fare")
+    c.fare = W.EditBox(c, 110, 12, "")
+    c.fare:SetPoint("LEFT", fareLabel, "LEFT", flat and 48 or 54, 0)
+    c.fare:HookScript("OnTextChanged", function(_, user)
+        if user then
+            ns.UpdateWindow()
+        end
+    end)
+    c.fareHint = W.Label(c, "muted")
+    c.fareHint:SetPoint("LEFT", c.fare, "RIGHT", 12, 0)
+    c.fareHint:SetPoint("RIGHT", c, "RIGHT", 0, 0)
+    c.fareHint:SetWordWrap(false)
+    c.ask = W.Button(c, "", width, function()
+        request(c)
+    end, "primary")
+    c.ask:SetHeight(flat and 48 or 28)
+    c.ask:SetPoint("TOPLEFT", 0, -y - (flat and 48 or 32))
+    c.other = W.Button(c, "", (width - 8) / 2, function()
+        local p, o = c.seller, c.option
+        local books = B.Can(p, c.asks)
+        if W.Result(B.Buy(p, o, c.asks or not books and typedFare(c, o) or nil)) and books then
+            window:Hide()
+        end
+    end)
+    c.other:SetHeight(flat and 48 or 28)
+    c.other:SetPoint("LEFT", c.ask, "RIGHT", 8, 0)
+    c.other:HookScript("OnEnter", function(self)
+        peopleTooltip(self, nil, c.seller)
+    end)
+    c.other:HookScript("OnLeave", hideTooltip)
+    c.how = W.Label(c, "muted")
+    c.how:SetPoint("TOPLEFT", c.ask, "BOTTOMLEFT", 0, -10)
+    c.how:SetWidth(width)
+end
+
+local function showCheckout(c, o)
+    c.option = o
+    local fare = typedFare(c, o)
+    if c.fare.hint then -- flat themes: the price shows in grey in the empty box, and is what an empty box pays
+        c.fare.hint:SetText(HH.Money(o.fare))
+    end
+    local ok = fare ~= nil and o.min ~= nil and fare >= o.min
+    if fare and ok and o.on > 0 and fare < o.fare then
+        c.fareHint:SetText(W.Color("negative", ("Nobody on duty does it for less than %s."):format(
+            HH.Money(o.fare))))
+    else
+        c.fareHint:SetText(o.min and FLOOR[o.service]:format(HH.Money(o.min)) or o.why or "")
+    end
+    local seller, asks = E.Seller(o, pickedSeller)
+    c.seller, c.asks = seller, asks
+    c.how:SetText(HOW[o.service])
+
+    local ride, width = HH.Ride(), contentWidth()
+    local ready = HH.Connected() or HH.test ~= nil
+    c.ask:SetEnabled(ride == nil and ready and ok and not o.why)
+    c.ask:SetWidth(seller and (width - 8) / 2 or width)
+    c.ask:SetText(ride and "You already have a ride going" or not ready and "Connecting to other players..."
+        or fare and ("%s \194\183 %s"):format(ASK[o.service], HH.Money(fare)) or ASK[o.service])
+    c.other:SetShown(seller ~= nil)
+    if seller then
+        local books = B.Can(seller, asks)
+        c.other:SetEnabled(not (books and (ride or not ready)))
+        c.other:SetText(("%s %s%s"):format(books and "Book" or "Whisper", HH.Display(seller.key):match("^%S+"),
+            asks and " \194\183 " .. HH.Money(asks) or ""))
+    end
+end
+
+local HOW_ALONE = { polestar = "By Polestar's route", flying = "Flying yourself", mounted = "Riding all the way",
+    running = "On foot all the way" }
+
+-- A box with how many stacks of `kind`, and buttons for fewer and more.
+local function buildStacks(parent, kind, y)
+    local flat = W.Flat()
+    local box = W.Inset(parent)
+    box:SetPoint("TOPLEFT", 0, -y)
+    box:SetSize(contentWidth(), flat and 56 or 44)
+    local icon = W.Glyph(box, "food", 24, W.Theme().food)
+    icon:SetPoint("LEFT", 14, 0)
+    box.name = W.Label(box, "body")
+    box.name:SetPoint("BOTTOMLEFT", box, "LEFT", 52, 1)
+    box.sub = W.Label(box, "muted")
+    box.sub:SetPoint("TOPLEFT", box, "LEFT", 52, -3)
+    local function step(by)
+        return function()
+            local other = kind == "water" and order.bread or order.water
+            order[kind] = math.max(other == 0 and 1 or 0, math.min(S.STACKS_MAX - other, order[kind] + by))
+            ns.UpdateWindow()
+        end
+    end
+    box.more = W.Button(box, "+", 34, step(1))
+    box.more:SetPoint("RIGHT", -12, 0)
+    box.count = W.Label(box, "heading", "CENTER")
+    box.count:SetPoint("RIGHT", box.more, "LEFT", -8, 0)
+    box.count:SetWidth(30)
+    box.less = W.Button(box, "-", 34, step(-1))
+    box.less:SetPoint("RIGHT", box.count, "LEFT", -8, 0)
+    box.kind = kind
+    return box
+end
+
+---------------------------------------------------------------------------
+-- Ride tab: who can take you where, before you pick a place
+---------------------------------------------------------------------------
+
+-- Why there may be nobody, where that isn't plain.
+local NOBODY = {
+    portal = "No Mage you can hear is selling portals right now. Most advertise in Trade chat, which you only hear "
+        .. "in a city; anyone heard there stays listed for 10 minutes. A summon to a city gets you there too.",
+}
+local TILES = { { "summon", "Summons" }, { "portal", "Portals" }, { "food", "Food" }, { "ride", "Rides" } }
+local listed = {} -- the list's rows by kind ("heading", "group", "row"), made as they're needed
+
+-- "about 26 sec", "about 3 min"
+local function roughly(seconds)
+    return "about " .. (seconds < 90 and ("%d sec"):format(seconds) or HH.Duration(seconds))
+end
+
+-- What there is to know of someone (a row of E.People's), best first.
+local function details(row)
+    local out = {}
+    if row.busy then
+        out[1] = "busy right now"
+    elseif row.pace or row.person and row.person.pace then
+        out[1] = roughly(row.pace or row.person.pace)
+    elseif row.seconds and row.service ~= "summon" then
+        out[1] = HH.Duration(row.seconds) .. " away"
+    end
+    if row.service == "summon" and row.helpers then
+        local short = S.HELPERS - row.helpers
+        out[#out + 1] = short <= 0 and "no helpers needed" or ("%d more helper%s needed"):format(short,
+            short == 1 and "" or "s")
+    end
+    if (row.ahead or 0) > 0 then
+        out[#out + 1] = row.ahead .. " waiting"
+    end
+    if (row.trips or 0) > 0 then
+        out[#out + 1] = people(row.trips, "trip", "trips")
+    end
+    return out
+end
+
+local function sentence(parts)
+    return (table.concat(parts, "  \194\183  "):gsub("^%l", string.upper))
+end
+
+local function listRow(page, kind)
+    local pool = listed[kind] or { n = 0 }
+    listed[kind] = pool
+    pool.n = pool.n + 1
+    local f = pool[pool.n]
+    if f then
+        return f
+    end
+    local flat, list = W.Flat(), page.leaving.list
+    if kind == "row" then
+        f = W.PickRow(list, flat and 56 or 44, function(self)
+            self.run()
+        end)
+        f:SetPoint("RIGHT")
+        f.like = W.Glyph(f, "heart-on", 12, W.Theme().negative)
+        f.like:SetPoint("LEFT", f.icon, "RIGHT", -4, 8)
+        f:HookScript("OnEnter", function(self)
+            if self.row then
+                peopleTooltip(self, not self.row.person and { self.row } or nil, self.row.person)
+            end
+        end)
+        f:HookScript("OnLeave", hideTooltip)
+    else
+        f = CreateFrame("Frame", nil, list)
+        f:SetHeight(kind == "heading" and 30 or 22)
+        f:SetPoint("RIGHT")
+        f.name = W.Label(f, kind == "heading" and "heading" or "muted")
+        f.name:SetPoint("BOTTOMLEFT", 2, kind == "heading" and 7 or 5)
+        f.count = W.Label(f, "muted", "RIGHT")
+        f.count:SetPoint("BOTTOMRIGHT", -2, kind == "heading" and 8 or 5)
+    end
+    pool[pool.n] = f
+    return f
+end
+
+-- A place on the list: its zone, who's there and the best price.
+local function showStop(page, r, stop)
+    local best, n = stop.people[1], { summon = 0, portal = 0 }
+    for _, p in ipairs(stop.people) do
+        n[p.row.service] = n[p.row.service] + 1
+    end
+    r.row = #stop.people == 1 and best.row or nil
+    r:SetGlyph(best.row.service)
+    local name = HH.ShortName(stop.to)
+    r.name:SetText(name)
+    local parts = {}
+    if stop.zone ~= "" and stop.zone:sub(1, #name) ~= name then
+        parts[1] = stop.zone
+    end
+    if #stop.people == 1 then
+        parts[#parts + 1] = HH.Display(best.row.key)
+    else
+        parts[#parts + 1] = n.summon > 0 and people(n.summon, "Warlock", "Warlocks") or nil
+        parts[#parts + 1] = n.portal > 0 and people(n.portal, "Mage", "Mages") or nil
+    end
+    local quick = details(best.row)[1]
+    parts[#parts + 1] = quick
+    r.sub:SetText(table.concat(parts, "  \194\183  "))
+    r.amount:SetText(best.price == 0 and "free" or best.price and HH.Money(best.price) or "")
+    r.after:SetText(#stop.people > 1 and "cheapest" or best.row.person and from(best.row.person) or "on Hitchhiker")
+    r.like:SetShown(stop.like)
+    r:SetAlpha(stop.busy and 0.6 or 1)
+    r.run = function()
+        setDest(page, best.portal and S.City(best.portal) or best.row.to or stop.to)
+    end
+end
+
+-- Someone on the list by name: they bring food, drive, or want to be asked where they summon to.
+local function showPerson(page, r, row)
+    r.row = row
+    r:SetGlyph(row.service)
+    r.name:SetText(HH.Display(row.key))
+    local parts = details(row)
+    if row.person and row.person.at then
+        table.insert(parts, 1, "in " .. row.person.at)
+    end
+    r.sub:SetText(sentence(parts))
+    r.amount:SetText(row.service == "ride" and "" or row.price == 0 and "free" or row.price
+        and HH.Money(row.price) or "")
+    r.after:SetText(row.person and from(row.person) or "on Hitchhiker")
+    r.like:SetShown(HH.Likes(row.key))
+    r:SetAlpha(row.busy and 0.6 or 1)
+    r.run = function()
+        if row.service == "food" then
+            setOrdering(page, true, row.person and row.key)
+        elseif row.service == "summon" then
+            E.Whisper(row.key, "Hi! Where can you summon me to, and for how much?")
+        else
+            page.to:SetFocus() -- a driver: say where to
+        end
+    end
+end
+
+local function showLeaving(page, here)
+    local everyone = here.map and E.People(here) or {}
+    local counts, by = {}, { food = {}, ride = {}, summon = {} }
+    for _, row in ipairs(everyone) do
+        counts[row.service] = (counts[row.service] or 0) + 1
+        if by[row.service] and (row.service ~= "summon" or not row.to) then
+            table.insert(by[row.service], row)
+        end
+    end
+    for _, t in ipairs(page.leaving.tiles) do
+        local n = counts[t.service] or 0
+        t:SetPicked(t.service == filter)
+        t.count:SetText(n > 0 and n or "")
+        t:SetAlpha((n > 0 or t.service == filter) and 1 or 0.55) -- nobody there: it still opens, and says why
+    end
+
+    for _, pool in pairs(listed) do
+        pool.n = 0
+    end
+    local y, shown = 0, 0
+    local function put(kind, gap)
+        local f = listRow(page, kind)
+        y = y + (y > 0 and gap or 0)
+        f:SetPoint("TOPLEFT", 0, -y)
+        y = y + f:GetHeight()
+        f:Show()
+        return f
+    end
+    local gap = W.Flat() and 4 or 2
+    local function titled(kind, text, count)
+        local f = put(kind, kind == "heading" and 14 or 4)
+        f.name:SetText(text)
+        f.count:SetText(count or "")
+    end
+    local function persons(title, list)
+        if list[1] then
+            titled("heading", title, people(#list, "person", "people"))
+            for _, row in ipairs(list) do
+                shown = shown + 1
+                showPerson(page, put("row", gap), row)
+            end
+        end
+    end
+
+    if filter == "food" then
+        persons("Brought to you", by.food)
+    elseif not filter then -- one row for all of them: which Mage only matters once you order
+        local r, best = put("row", gap), by.food[1]
+        r.row = nil
+        r:SetGlyph("food")
+        r.name:SetText("Food and water, brought to you")
+        r.sub:SetText(best and people(#by.food, "Mage", "Mages") .. " delivering"
+            or "Ask a Mage to bring some to where you are")
+        r.amount:SetText(best and best.price and HH.Money(best.price) or HH.Money(S.USUAL_STACK))
+        r.after:SetText(best and best.person and best.price and "cheapest" or "a stack")
+        r.like:Hide()
+        r:SetAlpha(1)
+        r.run = function()
+            setOrdering(page, true)
+        end
+    end
+    if filter ~= "food" and filter ~= "ride" then
+        for _, c in ipairs(here.map and E.Atlas(here, filter) or {}) do
+            titled("heading", c.name, people(c.n, "person", "people"))
+            for _, group in ipairs({ { "Cities", c.cities }, { "Zones, A to Z", c.towns } }) do
+                if group[2][1] then
+                    titled("group", group[1])
+                    for _, stop in ipairs(group[2]) do
+                        shown = shown + 1
+                        showStop(page, put("row", gap), stop)
+                    end
+                end
+            end
+        end
+        if filter ~= "portal" then
+            persons("Ask where to", by.summon)
+        end
+    end
+    if not filter or filter == "ride" then
+        persons("Drivers, to anywhere", by.ride)
+    end
+    for _, pool in pairs(listed) do
+        for i = pool.n + 1, #pool do
+            pool[i]:Hide()
+        end
+    end
+
+    local empty, companion = page.leaving.empty, E.WantsCompanion()
+    local waiting = here.map and HH.ListenStatus()
+    empty:SetShown(shown == 0 or companion or waiting ~= nil)
+    if empty:IsShown() then
+        empty:SetPoint("TOPLEFT", 2, -y - 14)
+        local text = shown == 0 and (NOBODY[filter] or "Nobody is offering that right now.")
+            .. " Pick where you're going and ask: your request "
+            .. "stays up for 10 minutes, and you hear a sound when someone can do it." or ""
+        if waiting then
+            text = text .. (text ~= "" and "\n\n" or "") .. waiting
+        end
+        if companion then
+            text = text .. (text ~= "" and "\n\n" or "") .. "SideQuest Companion isn't installed. It brings the list "
+                .. "of Warlocks to ask on every layer. Get it at sidequest-guild.com/companion."
+        end
+        empty:SetText(text)
+        y = y + empty:GetStringHeight() + 24
+    end
+    page.leaving.list:SetHeight(math.max(1, y))
+end
+
+---------------------------------------------------------------------------
+-- Ride tab: choose a ride
+---------------------------------------------------------------------------
+
+local choiceRows = {}
+
+-- Every way to `dest`: { id, service, o (D.Options'), p and asks (someone elsewhere) }. Who can take you now first,
+-- your favourites and then the cheapest on top; then what you can ask everyone for; then going yourself.
+local function choices(here)
+    local out, ask = {}, {}
+    for _, o in ipairs(D.Options(here, dest)) do
+        if not o.why then
+            for _, p in ipairs(E.Sellers(o)) do
+                out[#out + 1] = { id = p.key .. o.service, service = o.service, o = o, p = p, asks = E.Asks(p, o),
+                    like = HH.Likes(p.key) }
+            end
+            table.insert(o.on > 0 and out or ask, { id = o.service, service = o.service, o = o, asks = o.fare,
+                like = false })
+        end
+    end
+    table.sort(out, function(a, b)
+        if a.like ~= b.like then
+            return a.like
+        elseif (a.asks or math.huge) ~= (b.asks or math.huge) then
+            return (a.asks or math.huge) < (b.asks or math.huge)
+        end
+        return a.id < b.id
+    end)
+    for _, c in ipairs(ask) do
+        out[#out + 1] = c
+    end
+    out[#out + 1] = { id = "own", service = "own" }
+    return out
+end
+
+local GROUP = { ride = { "driver", "drivers" }, portal = { "Mage", "Mages" }, summon = { "Warlock", "Warlocks" } }
+local NAME = { ride = "Ride", portal = "Portal", summon = "Summon" }
+
+local function showChoice(r, c)
+    local o, p = c.o, c.p
+    r.choice = c
+    r.heart:SetShown(p ~= nil)
+    if p then
+        r:SetGlyph(c.service)
+        r.name:SetText(HH.Display(p.key))
+        local parts = details({ service = c.service, person = p, helpers = p.helpers, ahead = p.ahead,
+            trips = p.trips })
+        if p.at then
+            parts[#parts + 1] = "in " .. p.at
+        end
+        r.sub:SetText(parts[1] and sentence(parts) or NAME[c.service])
+        r.amount:SetText(c.asks and HH.Money(c.asks) or "ask")
+        r.after:SetText(from(p))
+        r.heart.icon:SetTexture(HH.MEDIA .. (c.like and "heart-on" or "heart"))
+        local th = W.Theme()
+        local color = c.like and th.negative or th.muted
+        r.heart.icon:SetVertexColor(color[1], color[2], color[3])
+    elseif o then
+        r:SetGlyph(c.service)
+        r.name:SetText(NAME[c.service] .. " with Hitchhiker")
+        local many = GROUP[c.service]
+        local text = o.on > 0 and people(o.on, many[1], many[2]) .. " on duty"
+            .. (o.wait and ", the nearest " .. HH.Duration(o.wait) .. " away" or "")
+            or ("No %s on duty yet: asks everyone for 10 minutes"):format(many[1])
+        if (o.left or 0) > S.SUMMON_NEAR then
+            text = text .. (", then %d yd on foot"):format(o.left)
+        end
+        r.sub:SetText(text)
+        r.amount:SetText(HH.Money(o.fare))
+        r.after:SetText(o.seconds and (o.on > 0 or c.service == "ride") and HH.Duration(o.seconds) or "")
+    else
+        local seconds, how, plan = HH.Estimate(nil, dest)
+        r.plan = plan
+        local going, arrow = HH.Traveling()
+        going = going == dest
+        r:SetGlyph("place-flight", going and "accent" or "muted")
+        r.name:SetText(going and "On your own: " .. arrow .. (arrow:find("arrow") and "" or " arrow") .. " is on"
+            or "On your own")
+        r.sub:SetText(plan and M.Describe(plan) or HOW_ALONE[how] or "No way there that the game's maps show")
+        r.amount:SetText(plan and plan.copper > 0 and "about " .. HH.Money(plan.copper) or "")
+        r.after:SetText(seconds and HH.Duration(seconds) or "")
+    end
+end
+
+local function choiceRow(page, i)
+    local flat = W.Flat()
+    local height = flat and 60 or 46
+    local r = W.PickRow(page.trip.list, height, function(self)
+        chosen = self.choice.id
+        page.trip.fare:SetText("")
+        updaters.Ride(page)
+    end)
+    r:SetPoint("TOPLEFT", 0, -(i - 1) * (height + 4))
+    r:SetPoint("RIGHT")
+    r.heart = W.IconButton(r, "heart", 16, function()
+        HH.Like(r.choice.p.key, not r.choice.like)
+    end)
+    r.heart:SetPoint("RIGHT", -104, 0)
+    r.name:SetPoint("RIGHT", r, "RIGHT", -136, 0)
+    r.sub:SetPoint("RIGHT", r, "RIGHT", -136, 0)
+    r:HookScript("OnEnter", function(self)
+        local c = self.choice
+        if c.o then
+            peopleTooltip(self, not c.p and c.o.people or nil, c.p)
+            return
+        end
+        GameTooltip:SetOwner(self, "ANCHOR_RIGHT")
+        GameTooltip:AddLine("On your own")
+        for _, leg in ipairs(self.plan and self.plan.legs or {}) do
+            local what = leg.kind == "walk" and (leg.to and "To " .. leg.to or "To where you're going")
+                or ("%s to %s"):format(leg.kind == "flight" and "Fly" or leg.kind:gsub("^%l", string.upper), leg.to)
+            GameTooltip:AddDoubleLine(what, HH.Duration(leg.seconds), 1, 1, 1, 0.7, 0.7, 0.7)
+        end
+        GameTooltip:AddLine("Boats and zeppelins count half their round trip as waiting.", 0.7, 0.7, 0.7, true)
+        GameTooltip:Show()
+    end)
+    r:HookScript("OnLeave", hideTooltip)
+    choiceRows[i] = r
+    return r
+end
+
+-- What the big button does with choice `c`.
+local function take(page)
+    local c = page.trip.choice
+    if c.p then
+        local books = B.Can(c.p, c.asks)
+        if W.Result(B.Buy(c.p, c.o, c.asks)) and books then
+            window:Hide()
+        end
+    elseif c.o then
+        request(page.trip)
+    elseif HH.Traveling() == dest then
+        HH.Travel(nil)
+    else
+        local arrow = HH.Travel(dest)
+        HH.Print(arrow and ("%s arrow takes you to %s, stop by stop. /hh stop ends it."):format(
+            arrow == "Polestar" and "Polestar's" or arrow == "TomTom" and "TomTom's" or arrow, HH.ShortName(dest))
+            or "You're there already.")
+    end
+end
+
+local function showTrip(page, here)
+    local trip, list = page.trip, choices(here)
+    local current = list[1]
+    for i, c in ipairs(list) do
+        current = c.id == chosen and c or current
+        showChoice(choiceRows[i] or choiceRow(page, i), c)
+        choiceRows[i]:Show()
+    end
+    for i = #list + 1, #choiceRows do
+        choiceRows[i]:Hide()
+    end
+    for i, c in ipairs(list) do
+        choiceRows[i]:SetPicked(c == current)
+    end
+    trip.list:SetHeight(#list * (choiceRows[1]:GetHeight() + 4))
+
+    -- The fare and the button.
+    trip.choice, trip.option = current, current.o
+    local ride, ready, o = HH.Ride(), HH.Connected() or HH.test ~= nil, current.o
+    local asksAll = o ~= nil and not current.p
+    trip.fare:SetShown(asksAll)
+    trip.fareLabel:SetShown(o ~= nil)
+    trip.fareLabel:SetText(asksAll and "Fare" or current.asks and "Fare  " .. HH.Money(current.asks)
+        or "Fare: ask them")
+    local hint, on, text = "", true
+    if asksAll then
+        local fare = typedFare(trip, o)
+        if trip.fare.hint then -- flat themes: the price shows in grey in the empty box, and is what an empty box pays
+            trip.fare.hint:SetText(HH.Money(o.fare))
+        end
+        local ok = fare ~= nil and o.min ~= nil and fare >= o.min
+        hint = fare and ok and o.on > 0 and fare < o.fare
+            and W.Color("negative", ("Nobody on duty does it for less than %s."):format(HH.Money(o.fare)))
+            or o.min and FLOOR[o.service]:format(HH.Money(o.min)) or ""
+        text = fare and ("%s \194\183 %s"):format(ASK[o.service], HH.Money(fare)) or ASK[o.service]
+        on = ok
+    elseif o then
+        local books = B.Can(current.p, current.asks)
+        text = ("%s %s%s"):format(books and "Book" or "Whisper", HH.Display(current.p.key),
+            current.asks and " \194\183 " .. HH.Money(current.asks) or "")
+        hint = books and "" or "They take a whisper: it's typed for you."
+        asksAll = books
+    else
+        text = HH.Traveling() == dest and "Stop the arrow" or "Show me the way"
+    end
+    if asksAll and (ride or not ready) then
+        text, on = ride and "You already have a ride going" or "Connecting to other players...", false
+    end
+    trip.hint:ClearAllPoints()
+    trip.hint:SetPoint("LEFT", trip.fare:IsShown() and trip.fare or trip.fareLabel, "RIGHT", 12, 0)
+    trip.hint:SetPoint("RIGHT", trip, "RIGHT", 0, 0)
+    trip.hint:SetText(hint)
+    trip.go:SetText(text)
+    trip.go:SetEnabled(on)
+    trip.how:SetText(o and HOW[o.service] or "An arrow points the way, stop by stop.")
+end
+
+---------------------------------------------------------------------------
+-- Ride tab: the page
+---------------------------------------------------------------------------
+
+local function buildTrip(page)
+    local flat, width, th = W.Flat(), contentWidth(), W.Theme()
+    local trip = CreateFrame("Frame", nil, page)
+    page.trip = trip
+    -- The map, edge to edge, and a sheet that comes up over it.
+    local tall = flat and 200 or 130
+    trip.map = W.Map(page, flat and (size()) or width, tall)
+    trip.map:SetPoint("TOP")
+    trip:SetPoint("TOPLEFT", flat and -20 or 0, flat and 14 - tall or -tall - 4)
+    trip:SetPoint("BOTTOMRIGHT", flat and 20 or 0, 0)
+    trip:SetFrameLevel(trip.map:GetFrameLevel() + 6)
+    trip:EnableMouse(true)
+    if flat then
+        W.Fill(trip, th.bg, 14, "BACKGROUND", 0)
+        local handle = trip:CreateTexture(nil, "ARTWORK")
+        handle:SetColorTexture(th.divider[1], th.divider[2], th.divider[3])
+        handle:SetSize(44, 4)
+        handle:SetPoint("TOP", 0, -7)
+    end
+    local sheet = trip
+    trip = CreateFrame("Frame", nil, sheet)
+    page.trip, trip.sheet, trip.map = trip, sheet, sheet.map
+    trip:SetPoint("TOPLEFT", flat and 20 or 0, flat and -10 or 0)
+    trip:SetPoint("BOTTOMRIGHT", flat and -20 or 0, 0)
+    trip.title = W.Label(trip, "heading", "CENTER")
+    trip.title:SetPoint("TOP", 0, -8)
+    trip.title:SetText("Choose a ride")
+    page.alone = W.Label(trip, "muted", "RIGHT")
+    page.alone:SetPoint("TOPRIGHT", 0, -9)
+    trip.back = W.Button(page, "", flat and 40 or 26, function()
+        setDest(page, nil)
+    end, "raised")
+    trip.back:SetHeight(flat and 40 or 24)
+    trip.back:SetPoint("TOPLEFT", flat and -8 or 6, flat and -10 or -6)
+    trip.back:SetFrameLevel(sheet:GetFrameLevel() + 2)
+    trip.map.goal:SetScript("OnClick", function() -- another place, or your own name for this spot
+        local spot = dest
+        setDest(page, nil)
+        page.to:SetText(spot.text)
+        page.to:SetFocus()
+        page.list.named = spot
+    end)
+    local arrow = W.Glyph(trip.back, "back", flat and 22 or 14, th.text)
+    arrow:SetDrawLayer("OVERLAY", 7)
+    arrow:SetPoint("CENTER")
+
+    trip.how = W.Label(trip, "muted")
+    trip.how:SetPoint("BOTTOMLEFT", 0, flat and 6 or 2)
+    trip.how:SetWidth(width)
+    trip.how:SetWordWrap(false)
+    trip.go = W.Button(trip, "", width, function()
+        take(page)
+    end, "primary")
+    trip.go:SetHeight(flat and 50 or 28)
+    trip.go:SetPoint("BOTTOMLEFT", 0, flat and 28 or 20)
+    trip.fareLabel = W.Label(trip, "heading")
+    trip.fareLabel:SetPoint("BOTTOMLEFT", 0, flat and 97 or 57)
+    trip.fare = W.EditBox(trip, 110, 12, "")
+    trip.fare:SetPoint("LEFT", trip, "BOTTOMLEFT", flat and 48 or 54, flat and 104 or 63)
+    trip.fare:HookScript("OnTextChanged", function(_, user)
+        if user then
+            ns.UpdateWindow()
+        end
+    end)
+    trip.hint = W.Label(trip, "muted")
+    trip.hint:SetWordWrap(false)
+    local line = W.Divider(trip)
+    line:SetPoint("BOTTOMLEFT", 0, flat and 126 or 80)
+    line:SetPoint("BOTTOMRIGHT", 0, flat and 126 or 80)
+    local scroll
+    scroll, trip.list = W.Scroll(trip, width - (flat and 0 or 26))
+    scroll:SetPoint("TOPLEFT", 0, -34)
+    scroll:SetPoint("BOTTOMRIGHT", flat and 0 or -26, flat and 132 or 86)
+end
+
+local function buildRide(page)
+    local flat, width, th = W.Flat(), contentWidth(), W.Theme()
+
+    -- Where to, over where you are.
+    local box = flat and CreateFrame("Frame", nil, page) or W.Inset(page)
+    local boxHeight = flat and 50 or 40
+    box:SetPoint("TOPLEFT")
+    box:SetSize(width, boxHeight)
+    if flat then
+        W.Fill(box, th.input, 12, "BACKGROUND", 1)
+    end
+    local glass = W.Glyph(box, "search", 20, flat and th.text or th.title)
+    glass:SetPoint("LEFT", 16, 0)
+    page.to = W.EditBox(box, width - 170, HH.MAX_TEXT, "Where to?")
+    page.to:SetPoint("LEFT", glass, "RIGHT", flat and 2 or 14, 0)
+    if page.to.hint then
+        page.to.hint:SetFontObject(T.Font("heading"))
+        page.to:SetFontObject(T.Font("heading"))
+    end
+    local pin = W.Button(box, "Map pin", 96, function()
         local p = HH.Pin()
         if not p then
             W.Result(false, "Ctrl-click the world map where you're going to place a pin first.")
             return
         end
-        p.pinText = p.text
-        dest = p
-        page.to:SetText(p.text)
-        page.fare:SetText("")
-        updaters.Ride(page)
-    end)
-    pin:SetPoint("LEFT", page.to, "RIGHT", 8, 0)
+        setDest(page, p)
+    end, "raised")
+    pin:SetPoint("RIGHT", flat and -9 or -10, 0)
+    page.pickup = W.Label(page, "muted")
+    page.pickup:SetPoint("TOPLEFT", box, "BOTTOMLEFT", flat and 18 or 4, -8)
+    page.pickup:SetPoint("RIGHT", page, "RIGHT", 0, 0)
+    page.pickup:SetWordWrap(false)
+    local top = boxHeight + (flat and 34 or 28)
 
-    local hint = W.Label(page, "muted")
-    hint:SetPoint("TOPLEFT", box, "BOTTOMLEFT", 2, -6)
-    hint:SetText("Ctrl-click the world map where you're going, then Use map pin. Type over it to name the place.")
-
-    local fareLabel = W.Label(page, "heading")
-    fareLabel:SetPoint("TOPLEFT", box, "BOTTOMLEFT", 0, flat and -40 or -36)
-    fareLabel:SetText("Fare")
-    page.fare = W.EditBox(page, 120, 12, "")
-    page.fare:SetPoint("LEFT", fareLabel, "LEFT", 60, 0)
-    page.fareHint = W.Label(page, "muted")
-    page.fareHint:SetPoint("LEFT", page.fare, "RIGHT", 12, 0)
-    page.fareHint:SetPoint("RIGHT", page, "RIGHT", 0, 0)
-    page.fareHint:SetJustifyH("LEFT")
-
-    page.ask = W.Button(page, flat and "Request ride" or "Ask for a ride", flat and width or 160, function()
-        local to = dest
-        if not to then
-            W.Result(false, "Where to? Ctrl-click the world map, then Use map pin.")
-            return
-        end
-        local min = HH.MinFare(HH.Here(), to) or 0
-        local typed = page.fare:GetText()
-        local fare = typed == "" and min or HH.ParseMoney(typed)
-        if not fare then
-            W.Result(false, "The fare isn't an amount of gold.")
-            return
-        end
-        if fare > (HH.Readable(GetMoney()) or 0) then
-            W.Result(false, ("You only have %s."):format(HH.Money(GetMoney())))
-            return
-        end
-        if W.Result(HH.Request(fare, to)) then
-            window:Hide()
-        end
-    end, "primary")
-    if flat then
-        page.ask:SetHeight(48)
+    -- Before a place is picked: where someone can take you now.
+    page.leaving = CreateFrame("Frame", nil, page)
+    page.leaving:SetPoint("TOPLEFT", 0, -top)
+    page.leaving:SetPoint("BOTTOMRIGHT")
+    page.leaving.tiles = {}
+    local tall, gap = flat and 76 or 50, flat and 8 or 6
+    local wide = (width - gap * (#TILES - 1)) / #TILES
+    for i, tile in ipairs(TILES) do
+        local service = tile[1]
+        local t = W.Tile(page.leaving, wide, tall, service, tile[2], function()
+            filter = filter ~= service and service or nil
+            updaters.Ride(page)
+        end)
+        t:SetPoint("TOPLEFT", (i - 1) * (wide + gap), 0)
+        t.service = service
+        page.leaving.tiles[i] = t
     end
-    page.ask:SetPoint("TOPLEFT", fareLabel, "BOTTOMLEFT", 0, flat and -26 or -20)
+    local scroll
+    scroll, page.leaving.list = W.Scroll(page.leaving, width - (flat and 0 or 26))
+    scroll:SetPoint("TOPLEFT", 0, -tall - (flat and 16 or 10))
+    scroll:SetPoint("BOTTOMRIGHT", flat and 0 or -26, 0)
+    page.leaving.empty = W.Label(page.leaving.list, "muted")
+    page.leaving.empty:SetWidth(width - 30)
 
-    page.busy = W.Label(page, "body")
-    page.busy:SetPoint("TOPLEFT", page.ask, "BOTTOMLEFT", 0, -10)
+    -- Food and water instead of a trip.
+    page.order = CreateFrame("Frame", nil, page)
+    page.order:SetPoint("TOPLEFT", 0, -top)
+    page.order:SetPoint("BOTTOMRIGHT")
+    local back = W.IconButton(page.order, "back", 20, function()
+        setOrdering(page, false)
+    end)
+    back:SetPoint("TOPLEFT", -6, 2)
+    local orderTitle = W.Label(page.order, "heading", "CENTER")
+    orderTitle:SetPoint("TOP", 0, -7)
+    orderTitle:SetText("Food and water, brought to you")
+    page.order.who = W.Label(page.order, "muted", "CENTER")
+    page.order.who:SetPoint("TOP", 0, -28)
+    local stackHeight = flat and 62 or 48
+    page.order.stacks = {}
+    for i, kind in ipairs(S.KINDS) do
+        page.order.stacks[i] = buildStacks(page.order, kind, 54 + (i - 1) * stackHeight)
+    end
+    buildCheckout(page.order, 54 + #S.KINDS * stackHeight + (flat and 12 or 8))
 
-    local how = W.Label(page, "muted")
-    how:SetPoint("BOTTOMLEFT", 0, 0)
-    how:SetWidth(width)
-    how:SetText("Your driver invites you to a group and comes to you. Get on their mount, or press Follow on the "
-        .. "ride card. When you're there, press Pay: Hitchhiker opens a trade and fills in the fare, or the fare "
-        .. "and a tip. Hitchhiker never holds anyone's gold.")
+    buildTrip(page)
+    page.search = { box, page.pickup }
+    buildSuggestions(page) -- last: it covers the rest
 end
 
--- "At least 20s for 1870 yd, about 3 min": the trip's floor and how long it takes at your speed.
-local function tripText(from, to)
-    local min = HH.MinFare(from, to)
-    if not min then
-        return "Pick where you're going to see the fare."
+local function showOrder(page, here)
+    local level = UnitLevel("player")
+    local o = D.Food({ water = order.water, bread = order.bread }, here, level)
+    local seller = o.on == 0 and E.Seller(o, pickedSeller)
+    local who = "No Mage on duty nearby yet, but you can ask"
+    if seller then
+        who = ("%s %s %s%s"):format(HH.Display(seller.key), seller.from == "chat" and "sells it" or "delivers",
+            from(seller), seller.at and ", now in " .. seller.at or "")
+    elseif o.on > 0 then
+        who = ("%s on duty who can make it, the nearest %s away"):format(people(o.on, "Mage", "Mages"),
+            HH.Duration(o.wait))
     end
-    local yards = HH.Yards(from, to)
-    local secs = HH.Estimate(from, to)
-    return ("At least %s%s%s. More is a tip up front."):format(HH.Money(min),
-        yards and (" for %d yd"):format(yards) or " (another continent)",
-        secs and (", about " .. HH.Duration(secs)) or "")
+    page.order.who:SetText(who)
+    for _, box in ipairs(page.order.stacks) do
+        local r = S.CONJURE[box.kind][S.Rank(box.kind, level)]
+        local name = HH.Readable(C_Item.GetItemNameByID(r.item))
+        box.name:SetText(type(name) == "string" and name or "Conjured " .. box.kind)
+        box.sub:SetText(("%d, the best for your level"):format(order[box.kind] * S.STACK))
+        box.count:SetText(tostring(order[box.kind]))
+        box.less:SetEnabled(order[box.kind] > 0 and order.water + order.bread > 1)
+        box.more:SetEnabled(order.water + order.bread < S.STACKS_MAX)
+    end
+    showCheckout(page.order, o)
 end
 
 updaters.Ride = function(page)
     local here = HH.Here()
-    page.pickup:SetText(here.text)
-    page.fareHint:SetText(tripText(here, dest))
-    local min = dest and HH.MinFare(here, dest)
-    if page.fare.hint then -- flat themes: the floor shows in grey in the empty box, and is what an empty box pays
-        page.fare.hint:SetText(min and HH.Money(min) or "")
+    page.pickup:SetText("From " .. here.text)
+    page.leaving:SetShown(dest == nil and not ordering)
+    page.order:SetShown(ordering)
+    page.trip.sheet:SetShown(dest ~= nil)
+    page.trip.back:SetShown(dest ~= nil)
+    page.trip.map:SetShown(dest ~= nil)
+    for _, f in ipairs(page.search) do
+        f:SetShown(dest == nil)
     end
-    local ride = HH.Ride()
-    page.ask:SetEnabled(ride == nil and (HH.Connected() or HH.test ~= nil))
-    if ride then
-        page.busy:SetText("You have a ride going: see the ride card.")
-    elseif not HH.Connected() then
-        page.busy:SetText(W.Color("negative", "Not on the ride channel yet."))
+    if dest then
+        page.trip.map:SetTrip(here, dest)
+        local yards = HH.Yards(here, dest)
+        page.alone:SetText(yards and ("%d yd away"):format(yards) or "Another continent")
+        showTrip(page, here)
+    elseif ordering then
+        showOrder(page, here)
     else
-        page.busy:SetText("")
+        showLeaving(page, here)
     end
 end
 
@@ -172,135 +1063,277 @@ end
 -- Drive tab
 ---------------------------------------------------------------------------
 
+local REQUESTS = 20 -- at most this many on the list
+
 local function requestRow(parent, i)
-    local r = CreateFrame("Frame", nil, parent)
-    r:SetHeight(ROW + 8)
-    r:SetPoint("TOPLEFT", 0, -(i - 1) * (ROW + 10))
-    r:SetPoint("RIGHT", parent, "RIGHT", 0, 0)
-    r.fare = W.Label(r, "heading")
-    r.fare:SetPoint("LEFT", 8, 0)
-    r.fare:SetWidth(90)
-    r.text = W.Label(r, "small")
-    r.text:SetPoint("LEFT", 104, 0)
-    r.text:SetPoint("RIGHT", -96, 0)
-    r.text:SetWordWrap(false)
-    r.take = W.Button(r, "Take it", 84, function(self)
-        local req = self:GetParent().req
-        if req then
-            W.Result(HH.Offer(req.id, HH.SeatFor(req)))
-        end
-    end, "go")
-    r.take:SetPoint("RIGHT", -4, 0)
-    r:EnableMouse(true)
-    r:SetScript("OnMouseUp", function(self)
-        if self.req and HH.ShowOnMap then
+    local flat = W.Flat()
+    local height = flat and 46 or 38
+    local r = W.PickRow(parent, height, function(self)
+        if HH.ShowOnMap and self.req then
             HH.ShowOnMap(self.req)
         end
     end)
-    r:SetScript("OnEnter", function(self)
+    r:SetPoint("TOPLEFT", 0, -(i - 1) * (height + 4))
+    r:SetPoint("RIGHT", parent, "RIGHT", 0, 0)
+    r.take = W.Button(r, "Take it", 84, function()
+        if r.buyer then
+            E.Whisper(r.buyer.key, E.OfferText(r.buyer))
+        else
+            W.Result(HH.Offer(r.req.id, HH.SeatFor(r.req)))
+        end
+    end, "go")
+    r.take:SetPoint("RIGHT", -8, 0)
+    r.amount:ClearAllPoints()
+    r.amount:SetPoint("RIGHT", r.take, "LEFT", -12, 0)
+    for _, line in ipairs({ r.name, r.sub }) do
+        line:SetPoint("RIGHT", r, "RIGHT", -176, 0)
+    end
+    r:HookScript("OnEnter", function(self)
         local req = self.req
-        if not req then
+        GameTooltip:SetOwner(self, "ANCHOR_RIGHT")
+        if self.buyer then
+            GameTooltip:AddLine(HH.Display(self.buyer.key))
+            GameTooltip:AddLine("\"" .. self.buyer.line .. "\"", 1, 1, 1, true)
+            GameTooltip:AddLine("Not on Hitchhiker: Whisper opens a message to them with your offer in it.", 0.7, 0.7,
+                0.7, true)
+            GameTooltip:Show()
             return
         end
-        GameTooltip:SetOwner(self, "ANCHOR_RIGHT")
         GameTooltip:AddLine(HH.Display(req.sender))
-        GameTooltip:AddLine("Pickup: " .. (req.from.text or "?") .. (HH.Away(req.from) and
-            (", " .. HH.Away(req.from)) or ""), 1, 1, 1)
+        local away = HH.Away(req.from)
+        GameTooltip:AddLine("From: " .. req.from.text .. (away and (", " .. away) or ""), 1, 1, 1)
         local trip = HH.Yards(req.from, req.to)
-        GameTooltip:AddLine("To: " .. (req.to.text or "?") .. (trip and (", %d yd trip"):format(trip) or ""), 1, 1, 1)
+        GameTooltip:AddLine(req.order and "Order: " .. S.OrderText(req.order)
+            or "To: " .. req.to.text .. (trip and (", %d yd trip"):format(trip) or ""), 1, 1, 1)
         GameTooltip:AddLine("Fare: " .. HH.Money(req.fare), 1, 1, 1)
         local rep = HH.Reputation(req.sender)
         if rep then
-            GameTooltip:AddLine("You and them: " .. rep, 0.7, 0.7, 0.7)
+            GameTooltip:AddLine(rep, 0.7, 0.7, 0.7)
         end
         if req.filtered then
-            GameTooltip:AddLine("Your filters hide this: " .. req.filtered, 1, 0.4, 0.4)
+            GameTooltip:AddLine("Hidden without developer mode: " .. req.filtered, 1, 0.4, 0.4)
         end
         GameTooltip:AddLine("Click to see it on the map.", 0.7, 0.7, 0.7)
         GameTooltip:Show()
     end)
-    r:SetScript("OnLeave", function()
+    r:HookScript("OnLeave", function()
         GameTooltip:Hide()
     end)
     return r
 end
 
-local function buildDrive(page)
-    local flat = W.Flat()
-    local gap = flat and 32 or 24
-    local driving = W.Check(page, "I'm driving: pop up new ride requests", "driving", function(on)
-        if on then
+-- What you ask for each service, next to its switch. `empty`: what an empty box means.
+local PRICES = {
+    ride = { label = "Rides from", key = "minFare", empty = "any fare" },
+    portal = { label = "Portals from", key = "portalPrice", empty = "30s" },
+    summon = { label = "Summons from", key = "summonPrice", empty = "30s" },
+    food = { label = "Food, a stack", key = "foodPrice", empty = "5s" },
+}
+local LEAST = { ride = 0, portal = R.CAST_FARE, summon = R.CAST_FARE, food = R.STACK_FARE }
+
+-- What today brought, and the button that puts you on duty.
+local function buildDuty(page)
+    local flat, th = W.Flat(), W.Theme()
+    local label = W.Label(page, "muted")
+    label:SetPoint("TOPLEFT", 0, -2)
+    label:SetText("Today")
+    page.today = W.Label(page, "big")
+    page.today:SetPoint("TOPLEFT", 0, flat and -18 or -16)
+    page.trips = W.Label(page, "muted")
+    page.trips:SetPoint("TOPLEFT", page.today, "BOTTOMLEFT", 0, -4)
+
+    local function toggle()
+        HH.db.settings.driving = not HH.db.settings.driving
+        HH.UpdateDuty()
+        if HH.db.settings.driving then
             HH.ShowWaitingRequests()
         end
-    end)
-    driving:SetPoint("TOPLEFT", 0, 0)
-    local sound = W.Check(page, "Sound and taskbar flash for a new request", "sound")
-    sound:SetPoint("TOPLEFT", 0, -gap)
-    local other = W.Check(page, "Show the other faction's requests too", "otherFaction")
-    other:SetPoint("TOPLEFT", 0, -gap * 2)
-
-    local minLabel = W.Label(page, "body")
-    minLabel:SetPoint("TOPLEFT", 4, -gap * 3 - 14)
-    minLabel:SetText("Only fares of at least")
-    page.min = W.EditBox(page, 90, 12, "any")
-    page.min:SetPoint("LEFT", minLabel, "RIGHT", 12, 0)
-    page.min:HookScript("OnEditFocusLost", function(self)
-        HH.db.settings.minFare = HH.ParseMoney(self:GetText()) or 0
-        self:SetText(HH.db.settings.minFare > 0 and HH.Money(HH.db.settings.minFare) or "")
         HH.Fire("Changed")
-    end)
+    end
+    if flat then
+        page.go = CreateFrame("Button", nil, page)
+        page.go:SetSize(76, 76)
+        page.go.ring = W.Fill(page.go, th.go.bg, 38, "BACKGROUND", 0)
+        page.go.gap = W.Fill(page.go, th.bg, 35, "BACKGROUND", 1, 3)
+        page.go.fill = W.Fill(page.go, th.go.bg, 33, "BACKGROUND", 2, 5)
+        page.go.label = W.Label(page.go, "heading", "CENTER")
+        page.go.label:SetPoint("CENTER")
+        page.go:SetScript("OnClick", toggle)
+        for script, over in pairs({ OnEnter = true, OnLeave = false }) do
+            page.go:SetScript(script, function(self)
+                self.over = over
+                self:Paint()
+            end)
+        end
+        function page.go:Paint()
+            local on = HH.db.settings.driving
+            local style = on and th.danger or th.go
+            self.ring:SetColor(on and th.divider or style.bg)
+            self.fill:SetColor(self.over and style.hover or style.bg)
+            self.label:SetText(on and "Stop" or "Go")
+            self.label:SetTextColor(style.fg[1], style.fg[2], style.fg[3])
+        end
+    else
+        page.go = W.Button(page, "", 110, toggle)
+        page.go:SetHeight(32)
+        function page.go:Paint()
+            self:SetText(HH.db.settings.driving and "Go off duty" or "Go on duty")
+        end
+    end
+    page.go:SetPoint("TOPRIGHT", 0, 0)
+    page.state = W.Label(page, "heading", "RIGHT")
+    page.state:SetPoint("BOTTOMRIGHT", page.go, "LEFT", -16, 1)
+    page.stateNote = W.Label(page, "muted", "RIGHT")
+    page.stateNote:SetPoint("TOPRIGHT", page.go, "LEFT", -16, -4)
+end
 
-    local inset = W.Inset(page)
-    inset:SetPoint("TOPLEFT", 0, -gap * 3 - 40)
-    inset:SetPoint("BOTTOMRIGHT", 0, 0)
-    page.list = CreateFrame("Frame", nil, inset)
-    page.list:SetPoint("TOPLEFT", 6, -6)
-    page.list:SetPoint("BOTTOMRIGHT", -6, 6)
-    page.empty = W.Label(inset, "muted", "CENTER")
-    page.empty:SetPoint("CENTER")
+local function buildDrive(page)
+    local flat = W.Flat()
+    local gap = flat and 36 or 26
+    buildDuty(page)
+    local top = flat and 98 or 68
+    local sound = W.Check(page, "Sound and taskbar flash", "sound")
+    sound:SetPoint("TOPLEFT", 0, -top)
+    local other = W.Check(page, "The other faction too", "otherFaction")
+    other:SetPoint("TOPLEFT", 0, -top - gap)
+    local chat = W.Check(page, "People asking in chat too", "chat")
+    chat:SetPoint("TOPLEFT", 0, -top - gap * 2)
+
+    -- What you offer, and from how much.
+    page.offers = {}
+    local x = flat and 278 or 252
+    for i, service in ipairs(S.ALL) do
+        local info = PRICES[service]
+        local offer = { service = service, key = info.key, x = x, top = top, gap = gap }
+        offer.check = W.Check(page, info.label, S.SETTING[service], HH.UpdateDuty)
+        offer.price = W.EditBox(page, 84, 12, info.empty)
+        offer.price:SetPoint("LEFT", offer.check, "LEFT", flat and 154 or 126, 0)
+        offer.price:HookScript("OnEditFocusLost", function(self)
+            HH.db.settings[info.key] = math.max(HH.ParseMoney(self:GetText()) or 0, LEAST[service])
+            HH.UpdateDuty()
+            HH.Fire("Changed")
+        end)
+        offer.supplies = W.Label(page, "muted")
+        offer.supplies:SetPoint("LEFT", offer.price, "RIGHT", 8, 0)
+        page.offers[i] = offer
+    end
+
+    page.title = W.Label(page, "heading")
+    page.title:SetPoint("TOPLEFT", 0, -top - gap * 4 - 12)
+    page.title:SetText("Asking now")
+    page.advert = W.Button(page, "Advertise in chat", 150, function()
+        E.Post(E.Advert())
+    end)
+    page.advert:SetPoint("TOPRIGHT", 0, -top - gap * 4 - (flat and 4 or 6))
+    page.advert:HookScript("OnEnter", function(self)
+        GameTooltip:SetOwner(self, "ANCHOR_RIGHT")
+        GameTooltip:AddLine("Tell Trade what you sell")
+        GameTooltip:AddLine(E.Advert() or "", 1, 1, 1, true)
+        GameTooltip:AddLine("It opens in your chat box. Change it if you like, then press Enter.", 0.7, 0.7, 0.7, true)
+        GameTooltip:Show()
+    end)
+    page.advert:HookScript("OnLeave", hideTooltip)
+    local scroll
+    scroll, page.list = W.Scroll(page, contentWidth() - (flat and 0 or 26))
+    scroll:SetPoint("TOPLEFT", 0, -top - gap * 4 - (flat and 44 or 34))
+    scroll:SetPoint("BOTTOMRIGHT", flat and 0 or -26, 0)
+    page.empty = W.Label(page.list, "muted")
+    page.empty:SetPoint("TOPLEFT", 0, -4)
+    page.empty:SetWidth(contentWidth())
+end
+
+-- A row for someone asking in chat: nothing to accept, a whisper to send.
+local function showBuyer(r, p)
+    r.req, r.buyer = nil, p
+    r:SetGlyph(p.service)
+    r.take:SetText("Whisper")
+    r.take:SetEnabled(true)
+    r.amount:SetText(p.price and HH.Money(p.price) or "")
+    r.name:SetText(("%s, %s"):format(HH.Display(p.key), from(p)))
+    r.sub:SetText(("%s ago  \194\183  \"%s\""):format(HH.Ago(HH.Now() - p.heard), p.line or ""))
+    r:Show()
 end
 
 updaters.Drive = function(page)
-    if not page.min:HasFocus() then
-        local m = HH.db.settings.minFare or 0
-        page.min:SetText(m > 0 and HH.Money(m) or "")
+    local earned, on = HH.Earnings(), HH.db.settings.driving
+    local today = earned and earned.today or { gold = 0, trips = 0 }
+    page.today:SetText(HH.Money(today.gold))
+    page.trips:SetText(people(today.trips, "trip", "trips")
+        .. (today.rate and "  \194\183  " .. HH.Money(today.rate) .. " an hour" or ""))
+    page.go:Paint()
+    page.state:SetText(on and W.Color("positive", "You're on duty") or "You're off duty")
+    page.stateNote:SetText(on and "New requests pop up" or "Go to get requests")
+    page.advert:SetShown(E.Advert() ~= nil)
+    local row = 0
+    for _, offer in ipairs(page.offers) do
+        local can = S.Can(offer.service)
+        if can then
+            offer.check:SetPoint("TOPLEFT", offer.x, -offer.top - offer.gap * row)
+            row = row + 1
+        end
+        offer.check:SetShown(can)
+        offer.price:SetShown(can)
+        offer.supplies:SetText("")
+        if can then
+            local asks = HH.db.settings[offer.key] or 0
+            if not offer.price:HasFocus() then
+                offer.price:SetText(asks > 0 and HH.Money(asks) or "")
+            end
+            local n = S.Supplies(offer.service)
+            if n then
+                local text = offer.service == "portal" and people(n, "rune", "runes") or people(n, "shard", "shards")
+                offer.supplies:SetText(n == 0 and W.Color("negative", text) or text)
+            end
+        end
     end
+
     local list = HH.OpenRequests()
-    local shown = math.min(#list, 7)
+    local shown = math.min(#list, REQUESTS)
     for i = 1, shown do
         local r = requestRows[i] or requestRow(page.list, i)
         requestRows[i] = r
         local req = list[i]
-        r.req = req
-        r.take:SetEnabled(not HH.Ride(HH.SeatFor(req)))
-        r.fare:SetText(HH.Money(req.fare))
-        local tags = {}
+        r.req, r.buyer = req, nil
+        r:SetGlyph(req.service)
+        local seat = HH.SeatFor(req)
+        r.take:SetEnabled(R.Room(seat))
+        r.take:SetText(R.Ahead(seat) > 0 and R.Room(seat) and "Take next" or "Take it")
+        r.amount:SetText(HH.Money(req.fare))
+        r.name:SetText(req.order and ("%s, %s"):format(HH.Display(req.sender), S.OrderText(req.order))
+            or ("%s to %s"):format(HH.Display(req.sender), HH.ShortName(req.to)))
+        local parts = {}
         if req.own then
-            tags[#tags + 1] = W.Color("accent", "you (test)")
+            parts[#parts + 1] = W.Color("accent", "your test")
         end
-        if req.faction ~= HH.Faction() then
-            tags[#tags + 1] = W.Color("negative", "other faction")
-        end
+        local away = req.service ~= "summon" and HH.Away(req.from)
+        parts[#parts + 1] = away or HH.ShortName(req.from)
+        parts[#parts + 1] = HH.Ago(HH.Now() - req.seen) .. " ago"
         if req.filtered then
-            tags[#tags + 1] = W.Color("negative", "hidden: " .. req.filtered)
+            parts[#parts + 1] = W.Color("negative", req.filtered)
+        elseif req.faction ~= HH.Faction() then
+            parts[#parts + 1] = W.Color("negative", "other faction")
         end
-        local away = HH.Away(req.from)
-        r.text:SetText(("%s  %s to %s  %s%s"):format(HH.Display(req.sender),
-            away and W.Color("accent", away) or req.from.text, req.to.text,
-            W.Color("muted", HH.Ago(GetServerTime() - req.seen) .. " ago"),
-            #tags > 0 and ("  " .. table.concat(tags, "  ")) or ""))
+        r.sub:SetText(table.concat(parts, "  \194\183  "))
         r:Show()
+    end
+    for _, p in ipairs(E.Buyers()) do
+        if shown < REQUESTS then
+            shown = shown + 1
+            requestRows[shown] = requestRows[shown] or requestRow(page.list, shown)
+            showBuyer(requestRows[shown], p)
+        end
     end
     for i = shown + 1, #requestRows do
         requestRows[i]:Hide()
-        requestRows[i].req = nil
     end
+    page.list:SetHeight(math.max(30, shown > 0 and shown * (requestRows[1]:GetHeight() + 4) or 0))
+    page.empty:SetShown(shown == 0)
     if not HH.Connected() then
-        page.empty:SetText("Not on the ride channel yet.")
-    elseif shown == 0 then
-        page.empty:SetText("Nobody is asking for a ride right now.")
+        page.empty:SetText("Connecting to other players...")
+    elseif HH.db.settings.driving then
+        page.empty:SetText("Nobody is asking for something you offer. You'll get a popup when someone does.")
     else
-        page.empty:SetText("")
+        page.empty:SetText("Nobody is asking right now. Go on duty to get a popup when someone does.")
     end
 end
 
@@ -308,47 +1341,88 @@ end
 -- History tab
 ---------------------------------------------------------------------------
 
+local function historyHeight()
+    return W.Flat() and 48 or 40
+end
+
 local function historyRow(parent, i)
-    local r = CreateFrame("Button", nil, parent)
-    r:SetHeight(ROW)
-    r:SetPoint("TOPLEFT", 0, -(i - 1) * ROW)
-    r:SetPoint("RIGHT", parent, "RIGHT", 0, 0)
-    r.sel = r:CreateTexture(nil, "BACKGROUND")
-    r.sel:SetAllPoints()
-    local th = W.Theme()
-    local sc = th.flat and th.divider or { 1, 0.82, 0 }
-    r.sel:SetColorTexture(sc[1], sc[2], sc[3], th.flat and 1 or 0.18)
-    r.sel:Hide()
-    local hl = r:CreateTexture(nil, "HIGHLIGHT")
-    hl:SetAllPoints()
-    hl:SetColorTexture(0.5, 0.5, 0.5, 0.12)
-    r.text = W.Label(r, "small")
-    r.text:SetPoint("LEFT", 8, 0)
-    r.text:SetPoint("RIGHT", -96, 0)
-    r.text:SetWordWrap(false)
-    r.stars = W.Label(r, "small", "RIGHT")
-    r.stars:SetPoint("RIGHT", -8, 0)
-    r:SetScript("OnClick", function(self)
+    local height = historyHeight()
+    local r = W.PickRow(parent, height, function(self)
         selected = self.ride
         ns.UpdateWindow()
     end)
+    r:SetPoint("TOPLEFT", 0, -(i - 1) * (height + 4))
+    r:SetPoint("RIGHT", parent, "RIGHT", 0, 0)
     return r
+end
+
+local HOURS_WIDTH, BAR_HEIGHT = 216, 40 -- the chart of what each hour of the day pays
+
+-- What driving earns: today, the week, an hour on duty, and which hours of the day pay best.
+local function buildWork(page)
+    local flat, th = W.Flat(), W.Theme()
+    local work = W.Inset(page)
+    work:SetPoint("TOPLEFT")
+    work:SetSize(contentWidth(), flat and 92 or 84)
+    work.stats = {}
+    for i, name in ipairs({ "Today", "Last 7 days", "An hour on duty" }) do
+        local x = 16 + (i - 1) * (flat and 112 or 100)
+        local label = W.Label(work, "muted")
+        label:SetPoint("TOPLEFT", x, -16)
+        label:SetText(name)
+        local value = W.Label(work, "heading")
+        value:SetPoint("TOPLEFT", label, "BOTTOMLEFT", 0, -6)
+        work.stats[i] = value
+    end
+    work.trips = W.Label(work, "muted")
+    work.trips:SetPoint("BOTTOMLEFT", 16, 12)
+    work.bars = {}
+    local step = HOURS_WIDTH / 24
+    for hour = 0, 23 do
+        local bar = work:CreateTexture(nil, "ARTWORK")
+        bar:SetWidth(step - 3)
+        bar:SetPoint("BOTTOMLEFT", work, "BOTTOMRIGHT", -HOURS_WIDTH - 12 + hour * step, 30)
+        work.bars[hour] = bar
+    end
+    for hour = 0, 18, 6 do
+        local label = W.Label(work, "muted")
+        label:SetPoint("TOPLEFT", work, "BOTTOMRIGHT", -HOURS_WIDTH - 12 + hour * step, 24)
+        label:SetText(({ [0] = "12a", [6] = "6a", [12] = "12p", [18] = "6p" })[hour])
+    end
+    work.on = th.flat and th.accent or th.title
+    work.off = th.track
+    page.work = work
+end
+
+local function clockHour(hour)
+    return ("%d %s"):format((hour + 11) % 12 + 1, hour < 12 and "am" or "pm")
+end
+
+local function showWork(work, earned)
+    work.stats[1]:SetText(HH.Money(earned.today.gold))
+    work.stats[2]:SetText(HH.Money(earned.week.gold))
+    work.stats[3]:SetText(HH.Money(math.floor(earned.all.rate / 100) * 100))
+    work.trips:SetText(("%d trips in all%s"):format(earned.all.trips,
+        earned.best and ", best around " .. clockHour(earned.best) or ""))
+    local most = earned.best and earned.hours[earned.best] or 1
+    for hour, bar in pairs(work.bars) do
+        local rate = earned.hours[hour]
+        local c = hour == earned.best and work.on or work.off
+        bar:SetHeight(rate and math.max(3, BAR_HEIGHT * rate / most) or 2)
+        bar:SetColorTexture(c[1], c[2], c[3], rate and 1 or 0.5)
+    end
 end
 
 local function buildHistory(page)
     local flat = W.Flat()
-    local inset = W.Inset(page)
-    inset:SetPoint("TOPLEFT", 0, 0)
-    inset:SetPoint("BOTTOMRIGHT", 0, flat and 44 or 32)
-    local scroll = CreateFrame("ScrollFrame", nil, inset, "UIPanelScrollFrameTemplate")
-    scroll:SetPoint("TOPLEFT", 6, -6)
-    scroll:SetPoint("BOTTOMRIGHT", -28, 6)
-    page.list = CreateFrame("Frame", nil, scroll)
-    page.list:SetSize(contentWidth() - 40, ROW)
-    scroll:SetScrollChild(page.list)
-    page.empty = W.Label(inset, "muted", "CENTER")
-    page.empty:SetPoint("CENTER")
-    page.empty:SetText("Your rides show here once you've had one.")
+    buildWork(page)
+    local scroll
+    scroll, page.list = W.Scroll(page, contentWidth() - (flat and 0 or 26))
+    scroll:SetPoint("BOTTOMRIGHT", flat and 0 or -26, flat and 46 or 34)
+    page.scroll = scroll
+    page.empty = W.Label(page, "muted")
+    page.empty:SetPoint("TOPLEFT", scroll, "TOPLEFT", 0, -4)
+    page.empty:SetText("Your rides, portals, summons and orders show here once you've had one.")
 
     page.rate = W.Button(page, "Rate", 90, function()
         HH.OpenRate(selected)
@@ -372,29 +1446,47 @@ local function buildHistory(page)
     page.block:SetPoint("LEFT", page.log, "RIGHT", 6, 0)
 end
 
-local function historyText(ride)
-    local seat = ride.role == "rider" and "Rode with" or "Drove"
-    local outcome = ride.state == "done" and "" or W.Color("muted", " (" .. (ride.reason == "expired" and "expired"
-        or "cancelled") .. ")")
-    local paid = (ride.paid or 0) > 0 and HH.Money(ride.paid) or "unpaid"
-    local flag = HH.IsBlocked(ride.partner) and W.Color("negative", " blocked") or ""
-    local test = ride.test and not ride.sample and W.Color("accent", " test") or ""
-    return ("%s  %s %s to %s  %s%s%s%s"):format(W.Color("muted", date("%b %d", ride.ended or ride.created)), seat,
-        HH.Display(ride.partner), ride.to and ride.to.text or "?", paid, outcome, flag, test)
+local DID = {
+    rider = { ride = "Rode with", portal = "Portal by", summon = "Summoned by", food = "Order from" },
+    driver = { ride = "Drove", portal = "Portal for", summon = "Summoned", food = "Order for" },
+}
+
+local function showHistory(r, ride)
+    local service = ride.service or "ride"
+    r:SetGlyph(service)
+    r.name:SetText(DID[ride.role][service] .. " " .. HH.Display(ride.partner))
+    local parts = { (date("%b %d", ride.ended or ride.created):gsub(" 0", " ")), S.For(ride) }
+    if ride.state ~= "done" then
+        parts[#parts + 1] = "cancelled"
+    end
+    if ride.test and not ride.sample then
+        parts[#parts + 1] = W.Color("accent", "test")
+    end
+    if HH.IsBlocked(ride.partner) then
+        parts[#parts + 1] = W.Color("negative", "blocked")
+    end
+    r.sub:SetText(table.concat(parts, "  \194\183  "))
+    r.amount:SetText((ride.paid or 0) > 0 and HH.Money(ride.paid) or ride.state == "done" and "unpaid" or "")
+    r.after:SetText(W.Stars(ride.stars))
 end
 
 updaters.History = function(page)
+    local earned = HH.Earnings()
+    page.work:SetShown(earned ~= nil)
+    page.scroll:SetPoint("TOPLEFT", 0, earned and -page.work:GetHeight() - 10 or 0)
+    if earned then
+        showWork(page.work, earned)
+    end
     local history = HH.db.history
     local n = #history
-    page.list:SetHeight(math.max(1, n) * ROW)
+    page.list:SetHeight(math.max(1, n * (historyHeight() + 4)))
     for i = 1, n do
         local ride = history[n - i + 1] -- newest first
         local r = historyRows[i] or historyRow(page.list, i)
         historyRows[i] = r
         r.ride = ride
-        r.text:SetText(historyText(ride))
-        r.stars:SetText(W.Stars(ride.stars))
-        r.sel:SetShown(ride == selected)
+        showHistory(r, ride)
+        r:SetPicked(ride == selected)
         r:Show()
     end
     for i = n + 1, #historyRows do
@@ -433,13 +1525,11 @@ local function buildSettings(page)
         end)
         page.themes[i] = r
     end
-    local y = -24 - #T.ORDER * 44 - 6
+    local y = 56 - 24 - #T.ORDER * 44 - 14
     page.reload = W.Button(page, "Reload to apply", 160, function()
         C_UI.Reload()
     end, "primary")
-    page.reload:SetPoint("TOPLEFT", 0, y)
-    page.pending = W.Label(page, "muted")
-    page.pending:SetPoint("LEFT", page.reload, "RIGHT", 12, 0)
+    page.reload:SetPoint("TOPRIGHT", 0, 0)
 
     local mm = W.Label(page, "heading")
     mm:SetPoint("TOPLEFT", 0, y - 56)
@@ -465,16 +1555,67 @@ local function buildSettings(page)
         end
     end)
     arrow:SetPoint("TOPLEFT", 0, y - 148)
+    local motion = W.Check(page, "Moving route and portal on the ride card", "motion")
+    motion:SetPoint("TOPLEFT", 0, y - (W.Flat() and 180 or 172))
+
+    local step = W.Flat() and 30 or 24
+    local onWorld = W.Check(page, "Offers on the world map", "worldOffers", HH.UpdateMaps)
+    onWorld:SetPoint("TOPLEFT", 0, y - (W.Flat() and 212 or 196))
+    page.onWorld = onWorld
+    local onFlights = W.Check(page, "Offers on the flight map", "mapOffers", HH.UpdateMaps)
+    onFlights:SetPoint("TOPLEFT", math.floor(contentWidth() / 2), y - (W.Flat() and 212 or 196))
+
+    local top = y - (W.Flat() and 256 or 236)
+    local others = W.Label(page, "heading")
+    others:SetPoint("TOPLEFT", 0, top)
+    others:SetText("Other services")
+    local all = W.Check(page, "Show people from outside Hitchhiker (off: Hitchhiker only)", "elsewhere", function(on)
+        if on then
+            HH.ListenElsewhere()
+        else
+            HH.StopListening()
+        end
+        E.Bridge()
+        HH.Fire("Duty")
+    end)
+    all:SetPoint("TOPLEFT", 0, top - 22)
+    page.sources = {}
+    local function under(check, i)
+        check:SetPoint("TOPLEFT", (i % 2) * math.floor(contentWidth() / 2) + 22, top - 22 - step
+            - math.floor(i / 2) * step)
+        page.sources[#page.sources + 1] = check
+    end
+    for i, src in ipairs(E.SOURCES) do
+        under(W.Check(page, src.name, src.setting, function(on)
+            if on then
+                HH.ListenElsewhere()
+            else
+                HH.StopListening(src.key)
+            end
+            E.Bridge()
+            HH.Fire("Duty")
+        end), i - 1)
+    end
+    if E.API() then
+        under(W.Check(page, "Take Wuber's riders on duty", "wuberRiders", E.Bridge), #E.SOURCES)
+    end
 end
 
 updaters.Settings = function(page)
+    page.onWorld:SetChecked(HH.db.settings.worldOffers) -- the button on the map switches it too
+    if page.onWorld.paint then
+        page.onWorld:paint()
+    end
     local picked = HH.db.settings.theme
     for _, r in ipairs(page.themes) do
         r:SetChecked(r.key == picked)
     end
+    for _, check in ipairs(page.sources) do
+        check:SetEnabled(HH.db.settings.elsewhere)
+        check:SetAlpha(HH.db.settings.elsewhere and 1 or 0.4)
+    end
     local inUse = T.Current() == T.THEMES[picked]
     page.reload:SetShown(not inUse)
-    page.pending:SetText(inUse and "" or "The new look shows after a reload.")
 end
 
 ---------------------------------------------------------------------------
@@ -513,7 +1654,7 @@ local function buildDebug(page)
     page.info:SetPoint("TOPLEFT", 0, -34)
     page.info:SetWidth(contentWidth())
 
-    local ask = W.Button(page, "Ask a test ride", 140, function()
+    local test = W.Button(page, "Ask a test ride", 140, function()
         local here = HH.Here()
         local to = HH.Pin()
         if not to and here.map then -- no pin: a spot a little east of you
@@ -522,16 +1663,18 @@ local function buildDebug(page)
         -- The trip's floor, so the ride waits for Pay like a real one (test Pay moves no gold).
         W.Result(HH.Request(to and HH.MinFare(here, to) or 0, to))
     end, "primary")
-    ask:SetPoint("TOPLEFT", 0, -82)
+    test:SetPoint("TOPLEFT", 0, -82)
     local clear = W.Button(page, "Clear log", 100, function()
         wipe(HH.log)
         ns.UpdateWindow()
     end)
-    clear:SetPoint("LEFT", ask, "RIGHT", 8, 0)
-    local hint = W.Label(page, "muted")
-    hint:SetPoint("LEFT", clear, "RIGHT", 12, 0)
-    hint:SetText("Then take it on the Drive tab or the popup.")
-
+    page.view = W.Button(page, "", 160, function()
+        page.messages = not page.messages
+        page.log:ClearFocus()
+        ns.UpdateWindow()
+    end)
+    page.view:SetPoint("TOPRIGHT", 0, -82)
+    clear:SetPoint("LEFT", test, "RIGHT", 8, 0)
     page.fill = W.Button(page, "Fill with sample data", 180, function()
         W.Result(ns.Sample.Load())
     end)
@@ -565,10 +1708,12 @@ end
 updaters.Debug = function(page)
     local name, index = HH.ChannelName()
     page.info:SetText(("Channel: %s%s.  You: %s.  Test driver: %s."):format(name or "none",
-        index and (" (#" .. index .. ")") or " (not joined)", seatText(HH.state), seatText(HH.test)))
+        index and (" (#" .. index .. (HH.Mute() and ", mute: whispering" or "") .. ")") or " (not joined)",
+        seatText(HH.state), seatText(HH.test)))
     page.empty:SetEnabled(ns.Sample.Loaded())
-    if not page.log:HasFocus() then
-        page.log:SetText(logText())
+    page.view:SetText(page.messages and "Show services" or "Show messages")
+    if not page.log:HasFocus() then -- selecting text to copy: leave it alone
+        page.log:SetText(page.messages and logText() or E.Report(HH.Now(), HH.ListeningOn))
     end
 end
 
@@ -771,20 +1916,24 @@ function ns.UpdateWindow()
     end
     local name = tabNames[tab]
     updaters[name](pages[tab])
-    local status = HH.Connected() and W.Color("positive", "On the ride channel")
-        or W.Color("negative", "Not on the ride channel")
-    local blocked = 0
-    for _ in pairs(HH.db.blocked) do
-        blocked = blocked + 1
-    end
-    local parts = { status }
-    if blocked > 0 then
-        parts[#parts + 1] = blocked .. " blocked"
-    end
-    if HH.Debug() then
-        parts[#parts + 1] = W.Color("accent", "developer mode")
+    local status = HH.Connected() and W.Color("positive", "Connected")
+        or HH.JoinHeld() and W.Color("negative", "Connects after the fight or instance")
+        or W.Color("negative", "Not connected")
+    local n = D.Counts()
+    local outside = E.Count()
+    local parts = { status, n.all .. " on duty" }
+    if HH.db.settings.elsewhere then
+        parts[#parts + 1] = outside .. " elsewhere"
     end
     window.status:SetText(table.concat(parts, "  \194\183  "))
+end
+
+--- Open the Ride tab on food and water.
+function HH.OrderFood()
+    if not (window and window:IsShown() and tab == 1) then
+        HH.Toggle(1)
+    end
+    setOrdering(pages[1], true)
 end
 
 local function selectTab(i)
@@ -827,7 +1976,10 @@ local function create()
             ns.UpdateWindow()
         end
     end)
-    window:SetScript("OnShow", ns.UpdateWindow)
+    window:SetScript("OnShow", function()
+        HH.AskDuty()
+        ns.UpdateWindow()
+    end)
     selectTab(1)
 end
 
@@ -845,7 +1997,30 @@ function HH.Toggle(i)
     selectTab(i)
 end
 
+--- Open the Ride tab on the best match for `text`.
+function HH.GoTo(text)
+    local found = L.Find(text, 1)[1]
+    if not found then
+        W.Result(false, ("There's no place called \"%s\"."):format(HH.Clean(text)))
+        return
+    end
+    if not (window and window:IsShown() and tab == 1) then
+        HH.Toggle(1)
+    end
+    setDest(pages[1], found.kind == "flight" and L.Exact(found.place) or found.place)
+end
+
+--- Open the Ride tab on `place` by `service`, from `seller` (a key, when they're not on Hitchhiker): a map marker.
+function HH.GoThere(place, service, seller)
+    if not (window and window:IsShown() and tab == 1) then
+        HH.Toggle(1)
+    end
+    setDest(pages[1], place, service, seller)
+end
+
 HH.On("Changed", ns.UpdateWindow)
+HH.On("Duty", ns.UpdateWindow)
+HH.On("Trip", ns.UpdateWindow)
 HH.On("Log", function()
     if window and window:IsShown() and tabNames[tab] == "Debug" then
         ns.UpdateWindow()
@@ -859,7 +2034,10 @@ end)
 
 local HELP = {
     "/hh  open the window",
-    "/hh drive  turn driving on or off",
+    "/hh to Booty Bay  how to get there",
+    "/hh food  order food and water",
+    "/hh stop  stop the arrow that takes you somewhere on your own",
+    "/hh drive  go on or off duty",
     "/hh cancel  call off your ride",
     "/hh unblock First Surname  unblock a player",
 }
@@ -872,11 +2050,18 @@ SlashCmdList.HITCHHIKER = function(msg)
         HH.Toggle(1)
     elseif cmd == "drive" then
         HH.db.settings.driving = not HH.db.settings.driving
-        HH.Print(HH.db.settings.driving and "You're driving: new requests pop up." or "You're off duty.")
+        HH.Print(HH.db.settings.driving and "You're on duty: new requests pop up." or "You're off duty.")
+        HH.UpdateDuty()
         if HH.db.settings.driving then
             HH.ShowWaitingRequests()
         end
         HH.Fire("Changed")
+    elseif cmd == "to" and rest ~= "" then
+        HH.GoTo(rest)
+    elseif cmd == "food" or cmd == "water" then
+        HH.OrderFood()
+    elseif cmd == "stop" then
+        HH.Travel(nil)
     elseif cmd == "cancel" then
         W.Result(HH.Cancel())
     elseif cmd == "unblock" and rest ~= "" then

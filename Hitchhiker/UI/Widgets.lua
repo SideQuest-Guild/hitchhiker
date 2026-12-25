@@ -47,37 +47,40 @@ function Fill:SetShown(shown)
     end
 end
 
---- A rounded rectangle filling `frame`: four quarter circles in the corners and three bands between them.
-function W.Fill(frame, color, radius, layer, sub)
-    layer, sub = layer or "BACKGROUND", sub or 0
+--- A rounded rectangle filling `frame` (or `inset` in from its edges): four quarter circles in the corners and three
+-- bands between them.
+function W.Fill(frame, color, radius, layer, sub, inset)
+    layer, sub, inset = layer or "BACKGROUND", sub or 0, inset or 0
     local f = setmetatable({ bands = {}, corners = {} }, Fill)
     radius = radius or 0
     if radius <= 0 then
         local t = frame:CreateTexture(nil, layer, nil, sub)
-        t:SetAllPoints(frame)
+        t:SetPoint("TOPLEFT", inset, -inset)
+        t:SetPoint("BOTTOMRIGHT", -inset, inset)
         f.bands[1] = t
     else
         local quarters = {
-            { "TOPLEFT", 0, 0.5, 0, 0.5 }, { "TOPRIGHT", 0.5, 1, 0, 0.5 },
-            { "BOTTOMLEFT", 0, 0.5, 0.5, 1 }, { "BOTTOMRIGHT", 0.5, 1, 0.5, 1 },
+            { "TOPLEFT", 0, 0.5, 0, 0.5, inset, -inset }, { "TOPRIGHT", 0.5, 1, 0, 0.5, -inset, -inset },
+            { "BOTTOMLEFT", 0, 0.5, 0.5, 1, inset, inset }, { "BOTTOMRIGHT", 0.5, 1, 0.5, 1, -inset, inset },
         }
         for _, q in ipairs(quarters) do
             local t = frame:CreateTexture(nil, layer, nil, sub)
             t:SetTexture(CIRCLE)
             t:SetTexCoord(q[2], q[3], q[4], q[5])
             t:SetSize(radius, radius)
-            t:SetPoint(q[1])
+            t:SetPoint(q[1], q[6], q[7])
             f.corners[#f.corners + 1] = t
         end
+        local far = radius + inset
         local middle = frame:CreateTexture(nil, layer, nil, sub)
-        middle:SetPoint("TOPLEFT", radius, 0)
-        middle:SetPoint("BOTTOMRIGHT", -radius, 0)
+        middle:SetPoint("TOPLEFT", far, -inset)
+        middle:SetPoint("BOTTOMRIGHT", -far, inset)
         local left = frame:CreateTexture(nil, layer, nil, sub)
-        left:SetPoint("TOPLEFT", 0, -radius)
-        left:SetPoint("BOTTOMRIGHT", frame, "BOTTOMLEFT", radius, radius)
+        left:SetPoint("TOPLEFT", inset, -far)
+        left:SetPoint("BOTTOMRIGHT", frame, "BOTTOMLEFT", far, far)
         local right = frame:CreateTexture(nil, layer, nil, sub)
-        right:SetPoint("TOPRIGHT", 0, -radius)
-        right:SetPoint("BOTTOMLEFT", frame, "BOTTOMRIGHT", -radius, radius)
+        right:SetPoint("TOPRIGHT", -inset, -far)
+        right:SetPoint("BOTTOMLEFT", frame, "BOTTOMRIGHT", -far, far)
         f.bands = { middle, left, right }
     end
     f:SetColor(color or { 1, 1, 1 })
@@ -143,6 +146,15 @@ function W.Color(role, text)
     return T.Code(role) .. text .. "|r"
 end
 
+--- One of the white line icons from Media/ ("ride", "portal", "summon", "place-city", ...), in `color`.
+function W.Glyph(parent, name, size, color)
+    local t = parent:CreateTexture(nil, "ARTWORK")
+    t:SetSize(size, size)
+    t:SetTexture(HH.MEDIA .. name)
+    t:SetVertexColor(color[1], color[2], color[3])
+    return t
+end
+
 --- A small icon: "dot" (pickup), "square" (destination), "star", or a texture path.
 function W.Icon(parent, kind, size, color)
     local t = parent:CreateTexture(nil, "ARTWORK")
@@ -175,6 +187,16 @@ function W.Stars(n)
         return ("|T%s:12:12:0:0:32:32:0:32:0:32:%d:%d:%d|t"):format(STAR, c[1] * 255, c[2] * 255, c[3] * 255)
     end
     return star(on):rep(n) .. star(off):rep(5 - n)
+end
+
+--- The sound and taskbar flash for something that wants you, unless you turned them off (Drive tab).
+function W.Ping()
+    if HH.db.settings.sound then
+        PlaySound(SOUNDKIT and SOUNDKIT.READY_CHECK or 8960)
+        if FlashClientIcon then
+            FlashClientIcon()
+        end
+    end
 end
 
 ---------------------------------------------------------------------------
@@ -214,6 +236,12 @@ function W.FlatButton(b, kind)
     return b
 end
 
+--- Gives a flat button another `kind`.
+function W.Restyle(b, kind)
+    b.style = theme()[kind]
+    paint(b)
+end
+
 --- A button. `kind` picks its weight in the flat themes: "primary" (the main action), "secondary" (default),
 -- "danger" (cancel, report) or "go" (accept a ride).
 function W.Button(parent, text, width, onClick, kind)
@@ -228,6 +256,165 @@ function W.Button(parent, text, width, onClick, kind)
         b:SetScript("OnClick", onClick)
     end
     return b
+end
+
+-- What a pickable row looks like: its fill and outline (flat), or the game's gold wash (classic).
+local function paintRow(r)
+    if r.fill then
+        local th = theme()
+        local body = (r.picked or r.over and r:IsEnabled()) and th.input or th.surface
+        r.edge:SetColor(r.picked and th.text or body)
+        r.fill:SetColor(body)
+    else
+        r.wash:SetShown(r.picked == true)
+    end
+end
+
+--- A row you can click, `height` tall, with a service icon in front, a name and a line under it, and an amount and a
+-- line under that at the end: r.icon, r.name, r.sub, r.amount, r.after. r:SetPicked(on) outlines it.
+function W.PickRow(parent, height, onClick)
+    local th = theme()
+    local r = CreateFrame("Button", nil, parent)
+    r:SetHeight(height)
+    if th.flat then
+        r.edge = W.Fill(r, th.text, th.radius, "BACKGROUND", 0)
+        r.fill = W.Fill(r, th.surface, th.radius - 2, "BACKGROUND", 1, 2)
+    else
+        r.wash = r:CreateTexture(nil, "BACKGROUND")
+        r.wash:SetAllPoints()
+        r.wash:SetColorTexture(1, 0.82, 0, 0.16)
+        local hl = r:CreateTexture(nil, "HIGHLIGHT")
+        hl:SetAllPoints()
+        hl:SetColorTexture(1, 1, 1, 0.08)
+    end
+    r.icon = W.Glyph(r, "ride", 24, th.text)
+    r.icon:SetPoint("LEFT", 14, 0)
+    r.name = W.Label(r, "body")
+    r.name:SetPoint("BOTTOMLEFT", r, "LEFT", 52, 1)
+    r.name:SetPoint("RIGHT", r, "RIGHT", -110, 0)
+    r.name:SetWordWrap(false)
+    r.sub = W.Label(r, "muted")
+    r.sub:SetPoint("TOPLEFT", r, "LEFT", 52, -3)
+    r.sub:SetPoint("RIGHT", r, "RIGHT", -110, 0)
+    r.sub:SetWordWrap(false)
+    r.amount = W.Label(r, "heading", "RIGHT")
+    r.amount:SetPoint("BOTTOMRIGHT", r, "RIGHT", -14, 0)
+    r.after = W.Label(r, "muted", "RIGHT")
+    r.after:SetPoint("TOPRIGHT", r, "RIGHT", -14, -3)
+    function r:SetPicked(on)
+        self.picked = on
+        paintRow(self)
+    end
+    function r:SetGlyph(name, role)
+        local c = theme()[role or name]
+        self.icon:SetTexture(HH.MEDIA .. name)
+        self.icon:SetVertexColor(c[1], c[2], c[3])
+    end
+    r:SetScript("OnEnter", function(self)
+        self.over = true
+        paintRow(self)
+    end)
+    r:SetScript("OnLeave", function(self)
+        self.over = false
+        paintRow(self)
+    end)
+    r:SetScript("OnClick", onClick)
+    paintRow(r)
+    return r
+end
+
+--- A square to pick a service: an icon over a word, and a number in the corner: t.icon, t.name, t.count.
+-- t:SetPicked(on) outlines it.
+function W.Tile(parent, width, height, glyph, text, onClick)
+    local th = theme()
+    local t = CreateFrame("Button", nil, parent)
+    t:SetSize(width, height)
+    if th.flat then
+        t.edge = W.Fill(t, th.text, th.radius + 2, "BACKGROUND", 0)
+        t.fill = W.Fill(t, th.surface, th.radius, "BACKGROUND", 1, 2)
+    else
+        W.Fill(t, { 0.12, 0.11, 0.1 }, 0, "BACKGROUND", 0)
+        t.wash = t:CreateTexture(nil, "BACKGROUND", nil, 1)
+        t.wash:SetAllPoints()
+        t.wash:SetColorTexture(1, 0.82, 0, 0.2)
+        local hl = t:CreateTexture(nil, "HIGHLIGHT")
+        hl:SetAllPoints()
+        hl:SetColorTexture(1, 1, 1, 0.08)
+    end
+    t.icon = W.Glyph(t, glyph, th.flat and 30 or 22, th[glyph] or th.text)
+    t.icon:SetPoint("CENTER", 0, th.flat and 9 or 7)
+    t.name = W.Label(t, "small", "CENTER")
+    t.name:SetPoint("BOTTOM", 0, th.flat and 9 or 5)
+    t.name:SetText(text)
+    t.count = W.Label(t, "muted", "RIGHT")
+    t.count:SetPoint("TOPRIGHT", -10, -8)
+    function t:SetPicked(on)
+        self.picked = on
+        paintRow(self)
+    end
+    t:SetScript("OnEnter", function(self)
+        self.over = true
+        paintRow(self)
+    end)
+    t:SetScript("OnLeave", function(self)
+        self.over = false
+        paintRow(self)
+    end)
+    t:SetScript("OnClick", onClick)
+    paintRow(t)
+    return t
+end
+
+--- An icon you can click, `size` across with room around it: b.icon.
+function W.IconButton(parent, glyph, size, onClick)
+    local b = CreateFrame("Button", nil, parent)
+    b:SetSize(size + 12, size + 12)
+    b.icon = W.Glyph(b, glyph, size, theme().muted)
+    b.icon:SetPoint("CENTER")
+    b:SetScript("OnClick", onClick)
+    return b
+end
+
+--- A list that scrolls: the frame, and the child to build in, `width` wide. Set the child's height as it grows. The
+-- game's own bar in classic; a thin one that shows when there's more to see in the flat themes.
+function W.Scroll(parent, width)
+    local flat = theme().flat
+    local f = CreateFrame("ScrollFrame", nil, parent, not flat and "UIPanelScrollFrameTemplate" or nil)
+    local child = CreateFrame("Frame", nil, f)
+    child:SetSize(width, 1)
+    f:SetScrollChild(child)
+    if not flat then
+        return f, child
+    end
+    local bar = CreateFrame("Frame", nil, parent)
+    bar:SetPoint("TOPLEFT", f, "TOPRIGHT", 6, 0)
+    bar:SetPoint("BOTTOMLEFT", f, "BOTTOMRIGHT", 6, 0)
+    bar:SetWidth(4)
+    local thumb = CreateFrame("Frame", nil, bar)
+    thumb:SetWidth(4)
+    W.Fill(thumb, theme().track, 2, "ARTWORK", 0)
+    local function place()
+        local tall, seen = child:GetHeight(), f:GetHeight()
+        local most = math.max(0, tall - seen)
+        thumb:SetShown(most > 1)
+        if f:GetVerticalScroll() > most then
+            f:SetVerticalScroll(most)
+        end
+        if most > 1 then
+            local size = math.max(24, seen * seen / tall)
+            thumb:SetHeight(size)
+            thumb:SetPoint("TOP", 0, -(seen - size) * f:GetVerticalScroll() / most)
+        end
+    end
+    f:EnableMouseWheel(true)
+    f:SetScript("OnMouseWheel", function(self, delta)
+        local most = math.max(0, child:GetHeight() - self:GetHeight())
+        self:SetVerticalScroll(math.max(0, math.min(most, self:GetVerticalScroll() - delta * 56)))
+        place()
+    end)
+    child:SetScript("OnSizeChanged", place)
+    f:SetScript("OnSizeChanged", place)
+    return f, child
 end
 
 --- A text box. `placeholder` shows in grey while it's empty (flat themes).
@@ -415,6 +602,9 @@ function W.Movable(frame, key, handle)
         frame:StopMovingOrSizing()
         local p, _, rp, x, y = frame:GetPoint()
         HH.db.settings[key] = { p, rp, x, y }
+        if frame.planeMover then
+            frame.planeMover:Capture()
+        end
     end)
 end
 
@@ -469,10 +659,10 @@ function W.Window(name, title, width, height)
         w.header:SetPoint("TOPRIGHT", -50, 0)
         w.header:SetHeight(58)
         w.content = CreateFrame("Frame", nil, w)
-        w.content:SetPoint("TOPLEFT", 20, -104)
-        w.content:SetPoint("BOTTOMRIGHT", -20, 40)
-        w.status = W.Label(w, "muted")
-        w.status:SetPoint("BOTTOMLEFT", 22, 16)
+        w.content:SetPoint("TOPLEFT", 20, -62)
+        w.content:SetPoint("BOTTOMRIGHT", -20, 74)
+        w.status = W.Label(w, "muted", "RIGHT")
+        w.status:SetPoint("RIGHT", close, "LEFT", -14, 0)
     else
         w = CreateFrame("Frame", name, UIParent, "PortraitFrameTemplate")
         w:SetSize(width, height)
@@ -495,22 +685,35 @@ function W.Window(name, title, width, height)
     return w
 end
 
---- Tabs for window `w`: pills under the header (flat) or the game's tabs along the bottom (classic). `onSelect(i)`
+local NAV = { Ride = "ride", Drive = "wheel", History = "place-recent", Settings = "sliders", Debug = "terminal",
+    Admin = "shield" }
+
+--- Tabs for window `w`: a bar of icons along the bottom (flat) or the game's own tabs there (classic). `onSelect(i)`
 -- runs on a click. Returns a function that shows tab i as picked, and the tab buttons.
 function W.Tabs(w, names, onSelect)
     local th = theme()
     local tabs = {}
     if th.flat then
-        local x = 20
+        local line = W.Divider(w)
+        line:SetPoint("BOTTOMLEFT", 0, 62)
+        line:SetPoint("BOTTOMRIGHT", 0, 62)
+        local width = (w:GetWidth() - 24) / #names
         for i, name in ipairs(names) do
             local t = CreateFrame("Button", nil, w)
-            t.fill = W.Fill(t, th.input, 16, "BACKGROUND", 1)
-            t.label = W.Label(t, "button", "CENTER")
-            t.label:SetPoint("CENTER")
+            t:SetSize(width, 60)
+            t:SetPoint("BOTTOMLEFT", 12 + (i - 1) * width, 1)
+            t.icon = W.Glyph(t, NAV[name], 24, th.muted)
+            t.icon:SetPoint("TOP", 0, -9)
+            t.label = W.Label(t, "small", "CENTER")
+            t.label:SetPoint("TOP", t.icon, "BOTTOM", 0, -4)
             t.label:SetText(name)
-            t:SetSize(t.label:GetStringWidth() + 32, 32)
-            t:SetPoint("TOPLEFT", x, -62)
-            x = x + t:GetWidth() + 8
+            t:SetScript("OnEnter", function(self)
+                self.icon:SetVertexColor(th.text[1], th.text[2], th.text[3])
+            end)
+            t:SetScript("OnLeave", function(self)
+                local c = self.picked and th.text or th.muted
+                self.icon:SetVertexColor(c[1], c[2], c[3])
+            end)
             t:SetScript("OnClick", function()
                 onSelect(i)
             end)
@@ -518,9 +721,10 @@ function W.Tabs(w, names, onSelect)
         end
         return function(picked)
             for i, t in ipairs(tabs) do
-                local style = i == picked and th.primary or th.secondary
-                t.fill:SetColor(style.bg)
-                t.label:SetTextColor(style.fg[1], style.fg[2], style.fg[3])
+                t.picked = i == picked
+                local c = t.picked and th.text or th.muted
+                t.icon:SetVertexColor(c[1], c[2], c[3])
+                t.label:SetTextColor(c[1], c[2], c[3])
             end
         end, tabs
     end

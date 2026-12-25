@@ -23,6 +23,28 @@ function HH.Readable(v)
 end
 local readable = HH.Readable
 
+--- True while the game blocks an addon's channel joins and leaves: in combat, or while any addon restriction
+-- (C_RestrictedActions: combat, an encounter, a keystone, a PvP match, a restricted map, chat) is on. On
+-- build 71309 a JoinTemporaryChannel then fails as ADDON_ACTION_BLOCKED "UNKNOWN()".
+function HH.Restricted()
+    if InCombatLockdown and InCombatLockdown() then
+        return true
+    end
+    if C_ChatInfo and C_ChatInfo.InChatMessagingLockdown and C_ChatInfo.InChatMessagingLockdown() then
+        return true
+    end
+    local active = C_RestrictedActions and C_RestrictedActions.IsAddOnRestrictionActive
+    local types = Enum and Enum.AddOnRestrictionType
+    if active and types then
+        for _, t in pairs(types) do
+            if active(t) then
+                return true
+            end
+        end
+    end
+    return false
+end
+
 --- Text from another player, made safe to show and to send: no "|" (it starts the client's colour, texture and
 -- link escapes), no "~" (the message field separator), no control characters, trimmed and cut to `max` bytes
 -- without splitting a UTF-8 character.
@@ -91,14 +113,25 @@ function HH.UnitKey(unit)
     return HH.Key(name, second)
 end
 
---- The party unit token ("party1"...) of `key`, or nil when they aren't in your party.
+--- The unit tokens of everyone in your group but you ("party1", or "raid7" in a raid).
+function HH.GroupUnits()
+    local units, raid = {}, IsInRaid and IsInRaid()
+    for i = 1, raid and 40 or 4 do
+        local unit = (raid and "raid" or "party") .. i
+        if UnitExists(unit) and not (raid and UnitIsUnit(unit, "player")) then
+            units[#units + 1] = unit
+        end
+    end
+    return units
+end
+
+--- The unit token of `key` in your group, or nil when they aren't in it.
 function HH.PartyUnit(key)
     if not key then
         return nil
     end
-    for i = 1, 4 do
-        local unit = "party" .. i
-        if UnitExists(unit) and HH.UnitKey(unit) == key then
+    for _, unit in ipairs(HH.GroupUnits()) do
+        if HH.UnitKey(unit) == key then
             return unit
         end
     end
@@ -233,10 +266,24 @@ HH.ICON_SQUARE = HH.MEDIA .. "icon-square" -- the same, square, for round masks 
 ---------------------------------------------------------------------------
 
 HH.DEFAULTS = {
-    driving = false, -- show ride requests (Drive tab)
+    driving = false, -- on duty: take requests, and tell everyone you do (Drive tab)
+    offerRide = true, -- on duty for rides...
+    offerPortal = true, -- ...portals (a Mage who knows one)...
+    offerSummon = true, -- ...summons (a Warlock who knows the ritual)...
+    offerFood = true, -- ...and food and water (a Mage who can conjure)
+    portalPrice = 5000, -- copper: what you ask for a portal...
+    summonPrice = 5000, -- ...for a summon...
+    foodPrice = 1000, -- ...and for a stack of food or water
+    elsewhere = true, -- show people outside Hitchhiker at all (Elsewhere.lua)...
+    chat = true, -- ...those buying and selling in public chat...
+    wuber = true, -- ...and Wuber's. A service another addon adds has "from" and its key
+    worldOffers = true, -- who can take you where, on the world map (UI/MapPins.lua)...
+    mapOffers = true, -- ...and on the flight map
+    wuberRiders = false, -- with Wuber installed: take its riders on duty, in place of its own driver mode
     sound = true, -- play a sound and flash the taskbar for a new request
     otherFaction = false, -- also show requests from the other faction
-    minFare = 0, -- copper: hide requests that pay less
+    minFare = 0, -- copper: hide rides that pay less
+    motion = true, -- the ride card's moving route and portal (UI/Stage.lua)
     theme = "classic", -- Theme.lua; takes effect on the next reload
     debug = true, -- developer mode, on developer accounts only (HH.IsDev)
     navigate = true, -- driving: an arrow and map line to the pickup, then the destination (UI/Nav.lua)

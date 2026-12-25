@@ -1,12 +1,12 @@
 ## Interface: 16001
 ## Title: Hitchhiker
-## Notes: Ask for a ride, or drive: riders ask, nearby drivers get a popup, and the rider pays the driver by trade.
+## Notes: One place to get anywhere: ask for a ride, a Mage's portal or a Warlock's summon, and pay them by trade.
 ## Author: SideQuest
 ## Version: @project-version@
 ## IconTexture: Interface\AddOns\Hitchhiker\Media\icon
 ## AddonCompartmentFunc: Hitchhiker_OnAddonCompartmentClick
 ## SavedVariables: HitchhikerDB
-## OptionalDeps: Polestar
+## OptionalDeps: Polestar, SideQuestPlane
 ## X-License: MIT
 ## X-Curse-Project-ID: 1817318
 ## X-Website: https://github.com/SideQuest-Guild/hitchhiker
@@ -20,17 +20,28 @@ Protocol.lua
 Rides.lua
 Location.lua
 Travel.lua
+Services.lua
+RouteData.lua
+Routes.lua
+Places.lua
 Bans.lua
 Network.lua
+Directory.lua
 Ledger.lua
+Elsewhere.lua
+Booking.lua
 Comm.lua
+Cast.lua
 Sample.lua
 Trade.lua
 UI\Theme.lua
 UI\Widgets.lua
 UI\Popup.lua
+UI\Stage.lua
 UI\Card.lua
 UI\Nav.lua
+UI\RouteMap.lua
+UI\MapPins.lua
 UI\Rate.lua
 UI\Window.lua
 UI\Minimap.lua

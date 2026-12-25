@@ -1,6 +1,7 @@
 -- Hitchhiker/UI/Popup.lua
--- The driver's ride request: while you're driving and free, each new request that passes your filters pops up with
--- the fare, the rider, the route and a 30-second countdown, with a sound and a taskbar flash (Drive tab settings).
+-- The driver's request: while you're on duty, each new ride, portal, summon or order you could do pops up with the
+-- fare, the rider, the route and a 30-second countdown, with a sound and a taskbar flash (Drive tab settings). With a
+-- rider already, accepting puts the new one next in your line.
 -- One at a time; a request taken by someone else or called off while it's up closes it. Declined ones and ones
 -- left to run out don't come back.
 --
@@ -8,6 +9,7 @@
 
 local _, ns = ...
 local HH, W = ns.HH, ns.W
+local R, S = ns.Rides, ns.Services
 
 local WIDTH = 340
 local TIMEOUT = 30
@@ -17,14 +19,13 @@ local queue, declined, showing = {}, {}, nil -- showing: the request up now
 
 local function wanted(req)
     local seat = HH.SeatFor(req)
-    if not seat or seat.open[req.id] ~= req or declined[req.id] or HH.Ride(seat) then
+    if not seat or seat.open[req.id] ~= req or declined[req.id] or not R.Room(seat) then
         return false
     end
     if req.own or HH.Debug() then
         return true -- developer mode: everything, your own included
     end
-    return HH.db.settings.driving and not HH.Ride()
-        and ns.Rides.Visible(req, HH.db.settings, HH.Faction(), HH.Shunned)
+    return HH.db.settings.driving and HH.Visible(req)
 end
 
 local showNext
@@ -53,18 +54,20 @@ local function create()
     frame:Hide()
     W.Movable(frame, "requestPoint")
     W.Place(frame, "requestPoint", { "TOP", UIParent, "TOP", 0, -120 })
-
-    frame.kind = W.Label(frame, "small")
-    frame.kind:SetPoint("TOPLEFT", 18, -18)
-    if th.flat then
-        local chip = CreateFrame("Frame", nil, frame)
-        chip:SetPoint("TOPLEFT", 12, -12)
-        chip:SetSize(96, 24)
-        W.Fill(chip, th.input, 12, "BACKGROUND", 2)
-        frame.kind:ClearAllPoints()
-        frame.kind:SetPoint("CENTER", chip, "CENTER")
-        frame.chip = chip
+    if _G.SideQuestPlane and type(_G.SideQuestPlane.RegisterMover) == "function" then
+        frame.planeMover = _G.SideQuestPlane.RegisterMover("HitchhikerRequest", "Hitchhiker ride request", frame, {
+            visibleOnly = true,
+            flowOrder = 92,
+            defaultPosition = function()
+                W.Place(frame, "requestPoint", { "TOP", UIParent, "TOP", 0, -120 })
+            end,
+        })
     end
+
+    frame.icon = W.Glyph(frame, "ride", 20, th.text)
+    frame.icon:SetPoint("TOPLEFT", 16, -15)
+    frame.kind = W.Label(frame, "body")
+    frame.kind:SetPoint("LEFT", frame.icon, "RIGHT", 8, 0)
 
     frame.fare = W.Label(frame, "big")
     frame.fare:SetPoint("TOPLEFT", 16, -46)
@@ -96,6 +99,7 @@ local function create()
         end, "go")
         accept:SetHeight(48)
         accept:SetPoint("BOTTOMLEFT", 16, 16)
+        frame.accept = accept
         local decline = CreateFrame("Button", nil, frame)
         decline:SetSize(30, 30)
         decline:SetPoint("TOPRIGHT", -12, -10)
@@ -118,6 +122,7 @@ local function create()
             close(true)
         end)
         accept:SetPoint("BOTTOMLEFT", 16, 14)
+        frame.accept = accept
         local decline = W.Button(frame, DECLINE or "Decline", 140, function()
             close(false)
         end)
@@ -142,11 +147,14 @@ local function create()
     end)
 end
 
+local KIND = { ride = "Ride", portal = "Portal", summon = "Summon", food = "Food and water" }
+
 local function fill(req)
-    frame.kind:SetText(req.own and "Your request (test)" or "Hitchhiker")
-    if frame.chip then
-        frame.chip:SetWidth(frame.kind:GetStringWidth() + 24)
-    end
+    local kind = KIND[req.service]
+    frame.kind:SetText(req.own and kind .. " (your test)" or kind)
+    local tint = W.Theme()[req.service]
+    frame.icon:SetTexture(HH.MEDIA .. req.service)
+    frame.icon:SetVertexColor(tint[1], tint[2], tint[3])
     frame.fare:SetText(HH.Money(req.fare))
     local parts = { HH.Display(req.sender) }
     if req.level and req.level > 0 then
@@ -161,11 +169,24 @@ local function fill(req)
         parts[#parts + 1] = W.Color("negative", "hidden for you: " .. req.filtered)
     end
     frame.sub:SetText(table.concat(parts, "  \194\183  "))
-    -- Pickup: how far and how long for you to get there. Destination: how long the trip is.
-    local away = HH.Away(req.from)
-    local trip = HH.Yards(req.from, req.to)
-    frame.route:SetRoute((req.from.text or "?") .. (away and ("  \194\183  " .. away) or ""),
-        (req.to.text or "?") .. (trip and ("  \194\183  %d yd trip"):format(trip) or ""))
+    -- Pickup: how far and how long for you to get there (a Warlock doesn't). Destination: how long the trip is, or what
+    -- it takes you.
+    local away, note
+    if req.service == "ride" then
+        local trip = HH.Yards(req.from, req.to)
+        away, note = HH.Away(req.from), trip and ("%d yd trip"):format(trip)
+    elseif req.service == "food" then
+        away = HH.Away(req.from)
+    else
+        away = req.service == "portal" and HH.Away(req.from) or nil
+        note = S.Can(req.service) and S.Supplies(req.service)
+        note = note and ("you have %d %s"):format(note, S.SupplyName(req.service, note))
+    end
+    frame.route:SetRoute(req.from.text .. (away and ("  \194\183  " .. away) or ""),
+        (req.order and S.OrderText(req.order) or req.to.text) .. (note and ("  \194\183  " .. note) or ""))
+    local ahead = R.Ahead(HH.SeatFor(req))
+    frame.accept:SetText(ahead > 0 and ("Accept, after %s"):format(ahead == 1 and "this one" or "the others")
+        or ACCEPT or "Accept")
 end
 
 showNext = function()
@@ -180,12 +201,7 @@ showNext = function()
             frame.shownAt = GetTime()
             frame.bar:SetValue(TIMEOUT)
             frame:Show()
-            if HH.db.settings.sound then
-                PlaySound(SOUNDKIT and SOUNDKIT.READY_CHECK or 8960)
-                if FlashClientIcon then
-                    FlashClientIcon()
-                end
-            end
+            W.Ping()
             return
         end
     end
@@ -207,6 +223,24 @@ HH.On("Changed", function()
     if showing and not wanted(showing) then
         showing = nil
         frame:Hide()
+    end
+end)
+
+-- Someone in chat wants what you sell while you're on duty: a line and a sound, no popup, since there's nothing to
+-- accept.
+local BUYER_GAP = 20 -- seconds between two of those
+local buyerAt = 0
+HH.On("Buyer", function(p)
+    if not HH.db.settings.driving or GetTime() - buyerAt < BUYER_GAP then
+        return
+    end
+    for _, buyer in ipairs(ns.Elsewhere.Buyers()) do
+        if buyer == p then
+            buyerAt = GetTime()
+            HH.Print(("%s in %s: \"%s\". Whisper them from the Drive tab."):format(HH.Display(p.key), p.source, p.line))
+            W.Ping()
+            return
+        end
     end
 end)
 

@@ -105,7 +105,7 @@ function N.Receipt(ride)
 end
 
 local function reportNumber(ride)
-    local list = ride.report and HH.REPORTS[ride.role]
+    local list = ride.report and HH.Reasons(ride)
     for i, reason in ipairs(list or {}) do
         if reason == ride.report.reason then
             return i
@@ -123,7 +123,7 @@ end
 --- Your say on ride `ride`'s partner, as stars (ride.stars) and a report (ride.report): what to send. Nothing for
 -- a test ride, an unmatched one, or one you've neither rated nor reported.
 function N.Share(ride, now, me)
-    if ride.test or not ride.matched or not ride.partner or not ROLE_OF[ride.role] then
+    if ride.test or ride.via or not ride.matched or not ride.partner or not ROLE_OF[ride.role] then
         return {}
     end
     local m = {
@@ -142,15 +142,16 @@ function N.Share(ride, now, me)
 end
 
 --- Your vote about `who` again, for listeners who weren't there: when they ask for a ride or someone asks about
--- them. At most every ANSWER_EVERY, after a short random wait.
-function N.Answer(who, now)
+-- them. At most every ANSWER_EVERY, after a short random wait. `scope`: who needs it when it can't go to everyone at
+-- once (Comm.lua): "duty" for those on duty, or the player who asked.
+function N.Answer(who, now, scope)
     local net = db()
     local m = net.mine[who]
     if not m or (net.sent[who] and now - net.sent[who] < N.ANSWER_EVERY) then
         return {}
     end
     net.sent[who] = now
-    return { { to = "CHANNEL", msg = m, delay = math.random() * N.ANSWER_DELAY } }
+    return { { to = "CHANNEL", msg = m, delay = math.random() * N.ANSWER_DELAY, scope = scope } }
 end
 
 --- Ask the channel what everyone thinks of `who`.
@@ -190,7 +191,7 @@ function N.Heard(sender, m, now, me)
         HH.Fire("Network")
         return {}
     elseif m.kind == "K" then
-        return N.Answer(m.who, now)
+        return N.Answer(m.who, now, sender)
     elseif m.kind == "B" then
         if not HH.ADMINS[sender] then
             return {}

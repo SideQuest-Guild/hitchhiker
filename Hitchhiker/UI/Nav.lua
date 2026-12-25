@@ -1,26 +1,29 @@
 -- Hitchhiker/UI/Nav.lua
--- Driver navigation: an arrow and world-map lines to the pickup, then the destination (Travel.lua's HH.Goal).
+-- Getting somewhere yourself: an arrow and world-map lines, to the pickup and then the destination for a driver
+-- (Travel.lua's HH.Goal), or to wherever you said you'd go on your own (HH.Travel).
 --
--- With Polestar installed, its arrow and route lines do the work: this file only calls Polestar.Nav.API and
--- draws the ride's pickup/destination on the world map (Polestar draws its own route there already, so no
--- player-to-goal line in that case). Without Polestar, a small movable arrow (HitchhikerArrow) points at the
--- goal, and the world-map overlay adds a line from the player to it.
+-- The arrow is the best one installed (Location.lua's HH.PointArrow: Polestar's, then TomTom's, which is Questie's
+-- too), else our own small movable one (HitchhikerArrow). Polestar takes the whole trip and routes it itself. Any
+-- other arrow points in a straight line, so it gets the next stop of our own plan (Routes.lua): the flight master or
+-- the dock, and from where that leaves you, the next.
 --
--- The rider side gets no arrow (nothing to walk to that moves), only the world-map overlay: the driver's last
--- reported position and a line to the pickup while assigned.
+-- A rider gets no arrow on the ride card's own account (nothing to walk to that moves), only the world-map overlay: the
+-- driver's last reported position and a line to the pickup while assigned.
 
 local _, ns = ...
-local HH, W = ns.HH, ns.W
+local HH, W, M = ns.HH, ns.W, ns.Routes
 
 local ARROW = HH.MEDIA .. "arrow"
 local ESTIMATE_EVERY = 1.5 -- seconds between HH.Estimate calls while the arrow is up
 
 ---------------------------------------------------------------------------
--- The goal: what the driver heads to now, and keeping Polestar/the game's waypoint pointed at it
+-- The goal: where the driver, or you on your own, head now, and keeping an arrow on it
 ---------------------------------------------------------------------------
 
 local currentGoal, currentLabel -- the place and label HH.Goal last returned
 local arrowFrame
+local arrowBy -- the installed arrow that has the goal (HH.PointArrow), or nil: ours
+local trip -- where you're going on your own: { dest, goal, label }, or nil
 
 local function navOn()
     return HH.db ~= nil and HH.db.settings.navigate == true
@@ -35,8 +38,33 @@ local function createArrow()
     f:SetSize(170, 76)
     f:SetFrameStrata("MEDIUM")
     f:Hide()
+    f:SetScript("OnMouseUp", function(_, button)
+        if button == "RightButton" and trip then
+            HH.Travel(nil)
+        end
+    end)
+    f:SetScript("OnEnter", function(self)
+        if trip then
+            GameTooltip:SetOwner(self, "ANCHOR_BOTTOM")
+            GameTooltip:AddLine("To " .. trip.dest.text)
+            GameTooltip:AddLine("Drag to move it. Right-click to stop.", 0.7, 0.7, 0.7)
+            GameTooltip:Show()
+        end
+    end)
+    f:SetScript("OnLeave", function()
+        GameTooltip:Hide()
+    end)
     W.Place(f, "arrowPoint", { "TOP", UIParent, "TOP", 0, -120 })
     W.Movable(f, "arrowPoint")
+    if _G.SideQuestPlane and type(_G.SideQuestPlane.RegisterMover) == "function" then
+        f.planeMover = _G.SideQuestPlane.RegisterMover("HitchhikerArrow", "Hitchhiker arrow", f, {
+            visibleOnly = true,
+            flowOrder = 93,
+            defaultPosition = function()
+                W.Place(f, "arrowPoint", { "TOP", UIParent, "TOP", 0, -120 })
+            end,
+        })
+    end
 
     f.icon = f:CreateTexture(nil, "ARTWORK")
     f.icon:SetTexture(ARROW)
@@ -94,14 +122,15 @@ local function createArrow()
             parts[#parts + 1] = "ETA " .. HH.Duration(seconds)
         end
         f.detail:SetText(table.concat(parts, "  "))
+        f:SetHeight(42 + f.label:GetStringHeight() + 6 + f.detail:GetStringHeight() + 12)
     end)
     arrowFrame = f
     return f
 end
 
--- Shows or hides the own arrow: only without Polestar (which draws its own), with a goal, and navigate on.
+-- Shows or hides our own arrow: only with a goal no other arrow took.
 local function updateArrowShown()
-    if currentGoal and navOn() and not HH.Polestar() then
+    if currentGoal and not arrowBy then
         createArrow():Show()
     elseif arrowFrame then
         arrowFrame:Hide()
@@ -110,33 +139,79 @@ end
 
 local overlayRedraw -- forward: the world-map overlay, defined below
 
---- Re-reads the driver's goal; on a change (or when `force`d), points Polestar (or the game's own waypoint) at
--- it. Polestar is another addon: its calls are guarded so an error there never breaks a ride here.
+local THERE = 40 -- yards from where you're going on your own that count as there
+local LEG = { flight = "Flight to %s", boat = "Boat to %s", zeppelin = "Zeppelin to %s", tram = "Tram to %s" }
+
+-- Where to head now on your own trip, and what for; nil once you're there.
+local function tripGoal()
+    if UnitOnTaxi and UnitOnTaxi("player") then
+        return trip.goal, trip.label -- nothing to steer up there
+    end
+    local yards = HH.Yards(nil, trip.dest)
+    if yards and yards <= THERE then
+        HH.Print("You're at " .. HH.ShortName(trip.dest) .. ".")
+        trip = nil
+        return nil
+    end
+    local goal, label = trip.dest, nil
+    if not HH.Polestar() then
+        local _, _, plan = HH.Estimate(nil, trip.dest)
+        local start = plan and M.Start(plan)
+        for _, leg in ipairs(start and plan.legs or {}) do
+            if LEG[leg.kind] then
+                goal, label = start, LEG[leg.kind]:format(leg.to)
+                break
+            end
+        end
+    end
+    local had = trip.goal
+    if not (had and had.map == goal.map and had.text == goal.text) then -- the same stop, planned again, isn't news
+        trip.goal = goal
+    end
+    trip.label = label
+    return trip.goal, label
+end
+
+--- Works out where you head now; on a change (or when `force`d), points the arrow at it.
 local function refreshGoal(force)
     local ride = HH.NavRide()
     local goal, label
     if ride and navOn() then
         goal, label = HH.Goal(ride)
+    elseif trip then
+        goal, label = tripGoal()
     end
-    local changed = force or (goal ~= currentGoal) or (label ~= currentLabel)
+    local changed = force or goal ~= currentGoal or label ~= currentLabel
     currentGoal, currentLabel = goal, label
     if changed then
-        local api = HH.Polestar()
         if goal and goal.map then
-            if api then
-                pcall(api.Navigate, HH.POLESTAR_OWNER, goal.map, goal.x, goal.y,
-                    (label and (label .. ": ") or "") .. (goal.text or ""))
-            else
-                HH.Guide(goal)
-            end
-        elseif api then
-            pcall(api.Cancel, HH.POLESTAR_OWNER)
+            arrowBy = HH.PointArrow(goal, (label and (label .. ": ") or "") .. (goal.text or ""))
+        else
+            arrowBy = nil
+            HH.ClearArrow()
         end
         updateArrowShown()
+        HH.Fire("Trip")
     end
     if overlayRedraw then
         overlayRedraw()
     end
+end
+
+--- Guides you to `p` on your own, stop by stop, until you're there or ask for somewhere else; nil stops. A ride you
+-- drive comes first. The arrow that took it ("Polestar", "TomTom", "Hitchhiker's own"), or nil when there's none.
+function HH.Travel(p)
+    trip = p and p.map and { dest = p } or nil
+    refreshGoal(true)
+    return trip and (arrowBy or "Hitchhiker's own") or nil
+end
+
+--- Where you're being guided on your own, and by which arrow; nil when you aren't.
+function HH.Traveling()
+    if trip then
+        return trip.dest, arrowBy or "Hitchhiker's own"
+    end
+    return nil
 end
 
 ---------------------------------------------------------------------------
@@ -242,6 +317,8 @@ local function toMap(place, mapID)
     return x, y
 end
 
+HH.OnMap = toMap
+
 --- The active rides to draw: yours as driver or rider, and in developer mode the test driver's.
 local function activeRides()
     local out = {}
@@ -320,7 +397,7 @@ overlayRedraw = function()
                     route(nil, goal)
                 end
             elseif ride.role == "rider" and ride.state == "assigned" and ride.driverAt then
-                local extra = { "Your driver" }
+                local extra = { "Your " .. ns.Services.WHO[ride.service] }
                 local left = ride.eta and HH.Now and math.max(0, ride.eta - (HH.Now() - (ride.etaAt or 0)))
                 if left then
                     extra[#extra + 1] = "ETA " .. HH.Duration(left)
@@ -328,6 +405,11 @@ overlayRedraw = function()
                 marker(ride.driverAt, "star", extra)
                 route(ride.driverAt, ride.from)
             end
+        end
+    elseif trip then
+        marker(trip.dest, "square")
+        if not HH.Polestar() then
+            route(nil, currentGoal)
         end
     elseif previewReq then
         marker(previewReq.from, "dot")
@@ -356,7 +438,7 @@ end
 -- The window's and Card's entry points
 ---------------------------------------------------------------------------
 
---- Refreshes the goal (Polestar/the waypoint) and the world-map overlay; `force` points at the goal again even
+--- Refreshes the goal (and its arrow) and the world-map overlay; `force` points at the goal again even
 -- when it hasn't changed (the card's Guide me).
 function HH.UpdateNav(force)
     refreshGoal(force)
@@ -391,6 +473,11 @@ events:SetScript("OnEvent", function(_, event, name)
     setupMap()
     if event == "PLAYER_LOGIN" then
         HH.UpdateNav()
+        C_Timer.NewTicker(2, function() -- the next stop comes up as you travel
+            if trip then
+                refreshGoal()
+            end
+        end)
     end
 end)
 

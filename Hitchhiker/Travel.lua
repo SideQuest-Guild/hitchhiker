@@ -1,7 +1,8 @@
 -- Hitchhiker/Travel.lua
 -- How far and how long: yards between places, the time to get somewhere, and the fare floor for a trip.
 --
--- The time is the faster of two guesses:
+-- The time is the fastest of three guesses:
+--   * Our own planner (Routes.lua): flight paths, boats, zeppelins and the tram, from the client's own tables.
 --   * Polestar's route planner, when Polestar is installed (Polestar.Nav.API.Estimate, called at runtime only:
 --     Polestar is GPL and none of its code is copied here). It knows flight paths you have, boats and zeppelins,
 --     and, from where you stand, your Hearthstone. It times every walk at running speed.
@@ -22,7 +23,6 @@ local MOUNT = 11.2 -- yd/s, a 60% mount, until we've seen yours
 local MOUNT_UP = 3 -- seconds to summon a mount
 local GROUND_DETOUR, AIR_DETOUR = 1.25, 1.05 -- roads bend; the air mostly doesn't
 local CACHE_FOR = 3 -- seconds an estimate is reused
-local POLESTAR_OWNER = "Hitchhiker"
 
 -- Spells that speed up running, by spell ID, and how much (Forever IDs unverified: the learned speed covers it).
 local SPEED_SPELLS = {
@@ -31,8 +31,6 @@ local SPEED_SPELLS = {
     [783] = 1.4, -- Travel Form
     [2645] = 1.4, -- Ghost Wolf
 }
-
-HH.POLESTAR_OWNER = POLESTAR_OWNER
 
 ---------------------------------------------------------------------------
 -- Places
@@ -67,10 +65,14 @@ function HH.Yards(a, b)
     return math.floor(math.sqrt(dx * dx + dy * dy) + 0.5)
 end
 
---- The least a ride from `from` to `to` may pay, in copper (Rides.MinFare). Nil when either has no position.
-function HH.MinFare(from, to)
+--- The least `service` (default: a ride) from `from` to `to` may pay, in copper (Rides.Floor). Nil when either has no
+-- position.
+function HH.MinFare(from, to, service, order)
     if not (from and from.map and to and to.map) then
         return nil
+    end
+    if service and service ~= "ride" then
+        return R.Floor(service, nil, nil, order)
     end
     local ca = HH.World(from)
     local cb = HH.World(to)
@@ -178,6 +180,18 @@ function HH.Polestar()
     return nil
 end
 
+local walkAt, walkSpeed, walkUp -- your best speed off a flight path, once a moment: a plan asks hundreds of times
+
+--- Seconds between two spots on one continent (world yards), at your best speed.
+function HH.WalkTime(ax, ay, bx, by)
+    if walkAt ~= GetTime() then
+        local s = HH.Speeds()
+        walkAt, walkSpeed, walkUp = GetTime(), (s.mount or s.run) / GROUND_DETOUR, s.mount and MOUNT_UP or 0
+    end
+    local dx, dy = ax - bx, ay - by
+    return math.sqrt(dx * dx + dy * dy) / walkSpeed + walkUp
+end
+
 --- Straight there at your best speed: seconds and how, or nil when the places aren't on one continent.
 function HH.DirectTime(from, to)
     local yards = HH.Yards(from, to)
@@ -206,8 +220,19 @@ local function key(p)
         math.floor((p.y or 0) * 500))
 end
 
---- Seconds to get from `from` to `to` (`from` nil: from you, Hearthstone included) and how ("polestar", "flying",
--- "mounted", "running"); nil when neither guess knows. Cached a few seconds, so call it as often as you redraw.
+--- Seconds for a driver to carry someone from `from` to `to`: straight there, or over a ship when they have to.
+function HH.CarriedTime(from, to)
+    local seconds, how = HH.DirectTime(from, to)
+    if not seconds then
+        local plan = ns.Routes.Plan(from, to, true)
+        seconds, how = plan and plan.seconds, "route"
+    end
+    return seconds and math.floor(seconds + 0.5), how
+end
+
+--- Seconds to get from `from` to `to` (`from` nil: from you, Hearthstone included) and how ("polestar", "route",
+-- "flying", "mounted", "running"), and with "route" its plan (Routes.lua); nil when no guess knows. Cached a few
+-- seconds, so call it as often as you redraw.
 function HH.Estimate(from, to)
     if not (to and to.map) then
         return nil
@@ -216,17 +241,23 @@ function HH.Estimate(from, to)
     local t = GetTime()
     local hit = cache[k]
     if hit and t - hit.at < CACHE_FOR then
-        return hit.seconds, hit.how
+        return hit.seconds, hit.how, hit.plan
     end
     local seconds, how = HH.DirectTime(from, to)
+    local plan = ns.Routes.Plan(from, to)
+    if plan and #plan.legs > 1 and (not seconds or plan.seconds < seconds) then
+        seconds, how = plan.seconds, "route"
+    else
+        plan = nil
+    end
     local api = HH.Polestar()
     if api then
         local ok, ps, why = pcall(api.Estimate, from and from.map, from and from.x, from and from.y, to.map, to.x,
             to.y)
         if ok and type(ps) == "number" and (not seconds or ps < seconds) then
-            seconds, how = ps, "polestar"
+            seconds, how, plan = ps, "polestar", nil
         elseif ok and why == "busy" and hit then
-            return hit.seconds, hit.how -- Polestar's budget for this frame is spent: keep the last answer
+            return hit.seconds, hit.how, hit.plan -- Polestar's budget for this frame is spent: keep the last answer
         end
     end
     if not seconds then
@@ -240,15 +271,15 @@ function HH.Estimate(from, to)
             end
         end
     end
-    cache[k] = { at = t, seconds = seconds, how = how }
-    return seconds, how
+    cache[k] = { at = t, seconds = seconds, how = how, plan = plan }
+    return seconds, how, plan
 end
 
---- "45 s", "4 min", "1 h 10 min".
+--- "under a minute", "4 min", "1 h 10 min". No seconds: "45 s" beside a "45s" fare reads as money.
 function HH.Duration(seconds)
     seconds = math.max(0, math.floor(tonumber(seconds) or 0))
     if seconds < 60 then
-        return ("%d s"):format(seconds)
+        return "under a minute"
     elseif seconds < 3600 then
         return ("%d min"):format(math.floor(seconds / 60 + 0.5))
     end
@@ -257,13 +288,13 @@ end
 
 HH.HERE_YARDS = 10 -- this close counts as being there
 
---- How far `p` is from you: "640 yd, 2 min" (or just the time when it's on another continent), "where you are"
--- within HH.HERE_YARDS; nil when unknown.
+--- How far `p` is from you: "2140 yd, 6 min" (just the yards when it's under a minute, just the time when it's on
+-- another continent), "where you are" within HH.HERE_YARDS; nil when unknown.
 function HH.Away(p)
     local yards, secs = HH.Yards(nil, p), HH.Estimate(nil, p)
     if yards and yards <= HH.HERE_YARDS then
         return "where you are"
-    elseif yards and secs then
+    elseif yards and secs and secs >= 60 then
         return ("%d yd, %s"):format(yards, HH.Duration(secs))
     end
     return yards and ("%d yd"):format(yards) or secs and HH.Duration(secs) or nil
@@ -273,9 +304,10 @@ end
 -- The ride's goal
 ---------------------------------------------------------------------------
 
---- Where the driver heads now: the pickup until the rider is aboard, then the destination. Place and label, or nil.
+--- Where the driver heads now: the pickup until the rider is aboard, then the destination. A Mage only goes to the
+-- pickup, and a Warlock stays put. Place and label, or nil.
 function HH.Goal(ride)
-    if not ride then
+    if not ride or ride.service == "summon" or (ride.service ~= "ride" and ride.state == "riding") then
         return nil
     end
     if ride.state == "assigned" or ride.state == "arrived" or ride.state == "offered" then
@@ -290,7 +322,7 @@ end
 function HH.NavRide()
     for _, seat in ipairs({ HH.state, HH.test }) do
         local ride = seat and HH.Ride(seat)
-        if ride and ride.role == "driver" and ride.state ~= "offered" then
+        if ride and ride.role == "driver" and ride.state ~= "offered" and ride.service ~= "summon" then
             return ride, seat
         end
     end

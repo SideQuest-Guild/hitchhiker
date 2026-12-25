@@ -21,7 +21,10 @@ end
 
 local function title(ride)
     local who = ride.partner and HH.Display(ride.partner) or "?"
-    return ("Your ride with %s"):format(who), ("to %s"):format(ride.to and ride.to.text or "?")
+    if ride.order then
+        return "Your order with " .. who, ns.Services.OrderText(ride.order)
+    end
+    return ("Your %s with %s"):format(ride.service or "ride", who), ("to %s"):format(ride.to and ride.to.text or "?")
 end
 
 local function paintStars(upTo)
@@ -50,6 +53,15 @@ local function create()
     W.Place(panel, "ratePoint", { "CENTER", UIParent, "CENTER", 0, 120 })
     W.Movable(panel, "ratePoint")
     table.insert(UISpecialFrames, "HitchhikerRate")
+    if _G.SideQuestPlane and type(_G.SideQuestPlane.RegisterMover) == "function" then
+        panel.planeMover = _G.SideQuestPlane.RegisterMover("HitchhikerRate", "Hitchhiker ride rating", panel, {
+            visibleOnly = true,
+            flowOrder = 94,
+            defaultPosition = function()
+                W.Place(panel, "ratePoint", { "CENTER", UIParent, "CENTER", 0, 120 })
+            end,
+        })
+    end
 
     panel.title = W.Label(panel, "heading")
     panel.title:SetPoint("TOPLEFT", 18, -18)
@@ -177,7 +189,7 @@ local function open(ride, m)
     panel.title:SetText(t)
     panel.sub:SetText(sub)
     paintStars(ride.stars)
-    local reasons = HH.REPORTS[ride.role] or HH.REPORTS.rider
+    local reasons = HH.Reasons(ride)
     for i, c in ipairs(reasonButtons) do
         c.label:SetText(reasons[i] or "")
         c:SetShown(reasons[i] ~= nil)
@@ -208,17 +220,28 @@ HH.On("Ride", function(name, ride, seat)
     if seat and seat ~= HH.state then
         return
     end
-    if name == "ended" and ride.matched then
+    if name == "ended" and ride.via then
+        return -- someone from another addon: Hitchhiker's ratings are for its own people
+    elseif name == "ended" and ride.matched and not ride.waited then
         HH.OpenRate(ride)
     elseif name == "cancelled" then
         HH.Print(("%s called off the ride."):format(HH.Display(ride.partner)))
     elseif name == "lost" then
-        HH.Print("Another driver got that ride first.")
+        HH.Print("Someone else got that one first.")
+    elseif name == "queued" then
+        HH.Print(("%s is in your line (%s, %s). They know they're waiting."):format(HH.Display(ride.partner),
+            ns.Services.For(ride), HH.Money(ride.fare)))
+    elseif name == "next" then
+        HH.Print(("Next: %s, %s for %s."):format(HH.Display(ride.partner), ns.Services.For(ride), HH.Money(ride.fare)))
+    elseif name == "assigned" and ride.via then
+        return -- Booking.lua says it, with what they said
     elseif name == "assigned" and ride.role == "rider" then
-        HH.Print(("%s is coming to pick you up."):format(HH.Display(ride.partner)))
+        HH.Print((ride.service == "summon" and "%s will summon you. Stay where you are." or "%s is coming to you.")
+            :format(HH.Display(ride.partner)))
     elseif name == "assigned" then
-        HH.Print(("%s confirmed. Head to %s."):format(HH.Display(ride.partner), ride.from.text))
-    elseif name == "state" and ride.role == "rider" and ride.state == "arrived" then
+        HH.Print(HH.Display(ride.partner) .. " confirmed. " .. (ride.service == "summon"
+            and "Invite them, then summon them." or "Head to " .. ride.from.text .. "."))
+    elseif name == "state" and ride.role == "rider" and ride.state == "arrived" and ride.service ~= "summon" then
         HH.Print(("%s is at your pickup."):format(HH.Display(ride.partner)))
     end
 end)
