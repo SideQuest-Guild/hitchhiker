@@ -1,5 +1,16 @@
 # Changelog
 
+## v0.3.0 (2026-12-25)
+
+### New
+
+- Find and book portals, summons, food and rides in one place, from Hitchhiker, Wuber and public chat, on the Ride tab, the world map and the flight map
+- Request or order once and the sellers are asked for you, up to your limit, with everyone's rank, trips and stars on show
+
+### Fixed
+
+- A seller who let your last request pass without a word is asked last, and the card counts down how long they have to answer
+
 ## v0.2.0 (2026-11-27)
 
 ### New
