@@ -380,10 +380,10 @@ local function layout(ride)
     local role = S.WHO[ride.service]
     if ride.state == "searching" then
         local left = HH.Ago(R.SEARCH_FOR - (HH.Now() - ride.created))
-        local whom, where, price = B.Asking(ride)
+        local whom, where, price, wait = B.Asking(ride)
         if whom then
-            return "Asking " .. HH.Display(whom), ("They're on %s and ask %s. Waiting for their yes; your request "
-                .. "stays up for others meanwhile."):format(where, HH.Money(price)), { "askChat", "cancel" }
+            return "Asking " .. HH.Display(whom), ("They're on %s, for %s. They have %d seconds to say yes. If they "
+                .. "don't, the next one is asked."):format(where, HH.Money(price), wait), { "askChat", "cancel" }
         end
         local asked = #D.Takers(ride.service)
         local line = asked > 0 and ("%d on duty on Hitchhiker got your request."):format(asked)

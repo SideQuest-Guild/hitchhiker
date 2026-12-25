@@ -28,6 +28,7 @@ ns.Booking = B
 B.PATIENCE = 30 -- seconds Hitchhiker's own people on duty get before anyone elsewhere is asked
 B.PLACE_EVERY, B.PLACE_AGAIN, B.PLACES = 15, 30, 40 -- seconds between two places we send, when it's the same one, and
 -- how many a Mage gets for one order
+B.IGNORED, B.IGNORED_FOR = 25, 900 -- a seller who's had this many seconds and said nothing is asked last for this long
 B.INVITED_FOR = 60 -- seconds an invite stands before the game takes it back
 B.SETTLE = 2 -- seconds after "paid" from their side: our own trade window tells it better, tip included
 
@@ -35,6 +36,7 @@ B.SETTLE = 2 -- seconds after "paid" from their side: our own trade window tells
 -- fare, to (your request's own, for when they back out), heard (their last word), told (you know they've stalled) }.
 local booking
 local orders = {} -- source key .. service -> when we asked, for services that allow only so many
+local ignored = {} -- key -> when they last let a request of yours pass without a word
 local picking = false -- you've just pressed Book: Auto keeps out of it
 
 --- Whether `p` (Elsewhere.lua's) can be booked at `fare` without a word typed.
@@ -65,10 +67,12 @@ local function allowed(src, service, add)
     return true
 end
 
---- Whom `ride` is waiting on for an answer, and where they are ("Wuber"), or nil.
+--- Whom `ride` is waiting on for an answer, where they are ("Wuber"), their price and the seconds they have left to
+--- answer, or nil.
 function B.Asking(ride)
     if booking and booking.ride == ride and not booking.on then
-        return booking.key, booking.src.name, booking.o.price
+        return booking.key, booking.src.name, booking.o.price,
+            math.max(0, (manners(booking.src, booking.o.service).wait or 40) - (HH.Now() - booking.at))
     end
     return nil
 end
@@ -95,6 +99,9 @@ local function say(name, ...)
 end
 
 local function callOff(late)
+    if not booking.on and HH.Now() - booking.at >= B.IGNORED then
+        ignored[booking.key] = HH.Now()
+    end
     if not say("cancel", late) and booking.on then
         HH.Print(("%s can't be told by %s: whisper %s that you've called it off."):format(
             HH.Display(booking.key), booking.src.name, HH.Display(booking.key)))
@@ -181,17 +188,23 @@ local function near(p)
 end
 
 --- The seller who'd be asked first without you for option `o`, and their price: the cheapest (for food, those in your
---- zone before the rest) who takes bookings and wants no more than `limit`, none of `tried`. Nil when there's none.
+--- zone before the rest) who takes bookings and wants no more than `limit`, none of `tried`. Those who've just let a
+--- request of yours pass come last. Nil when there's none.
 function B.First(o, limit, tried)
     limit = math.min(limit, HH.Readable(GetMoney()) or 0)
+    local last, lastAsks
     for _, p in ipairs(E.Sellers(o)) do
         local asks = E.Asks(p, o)
         if B.Can(p, asks) and asks <= limit and not (tried and tried[p.key]) and not HH.IsSample(p.key)
             and (p.service ~= "food" or near(p)) then
-            return p, asks
+            if not ignored[p.key] or HH.Now() - ignored[p.key] >= B.IGNORED_FOR then
+                return p, asks
+            elseif not last then
+                last, lastAsks = p, asks
+            end
         end
     end
-    return nil
+    return last, lastAsks
 end
 
 --- What `ride` may cost without asking you.
@@ -256,7 +269,7 @@ function replies.declined(why)
         ride.fare, ride.to, ride.via, ride.payee = booking.fare, booking.to, nil, nil
         inject({ kind = "X", reason = ride.state == "assigned" and "busy" or "driver" })
     end
-    booking = nil
+    booking, ignored[key] = nil, nil
     refused(ride, key, why)
 end
 
@@ -478,7 +491,7 @@ end
 
 --- A new login.
 function B.Reset()
-    booking, orders = nil, {}
+    booking, orders, ignored = nil, {}, {}
 end
 
 HH.On("Ride", function(name, ride, seat)
