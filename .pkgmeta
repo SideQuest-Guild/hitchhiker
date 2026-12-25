@@ -12,6 +12,7 @@ move-folders:
   Hitchhiker/Hitchhiker: Hitchhiker
 
 ignore:
+  - AGENTS.md
   - tests
   - tools
   - curseforge
