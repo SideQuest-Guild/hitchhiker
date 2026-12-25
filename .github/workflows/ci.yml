@@ -27,5 +27,8 @@ jobs:
       - name: Run addon test suite
         run: luajit tests/run_tests.lua
 
+      - name: Build every screen against the fake client
+        run: luajit tests/preview/record.lua
+
       - name: luacheck
         run: luacheck Hitchhiker tests

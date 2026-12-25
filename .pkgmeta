@@ -13,6 +13,7 @@ move-folders:
 
 ignore:
   - tests
+  - tools
   - curseforge
   - dist
   - .github
