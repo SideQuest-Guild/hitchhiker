@@ -5,12 +5,13 @@
 --             pick a place it lists where someone can take you right now, by continent, cities, then zones.
 --   Drive     what today brought, go on duty, say what you offer and for how much, and take any open request.
 --   History   what driving earns you, and past rides: rate, report, copy the log, block or unblock.
---   Settings  the look (theme), the moving route, the driver's arrow and map line, the maps, the minimap button, and
---             which other services to listen to.
+--   Settings  the look (Theme.lua), the tour (Welcome.lua), the moving route, the driver's arrow and map line, the
+--             maps, the minimap button, and which other services to listen to.
 --   Debug     developer accounts only: developer mode, the test ride, what every service brings in, and every message
 --             in and out.
 --   Admin     developer accounts and admin characters: every player's public rating, each report and payment as
 --             both sides' copies saw it, and bans (which only count from an admin character, HH.ADMINS).
+--   Earners   developer accounts only: about how much each driver makes and how fast, on every service (Earners.lua).
 -- The ride itself runs on the ride card (Card.lua).
 
 local _, ns = ...
@@ -20,14 +21,13 @@ local E, M, B = ns.Elsewhere, ns.Routes, ns.Booking
 
 local ROW = 26 -- a line of the Admin tab's list
 local window, tab, pickTab
-local pages, updaters, tabNames = {}, {}, {}
+local pages, updaters, tabNames = {}, {}, {} -- a page keeps its own rows: page.rows, page.choices, page.listed
 local dest -- where to: a place
 local chosen -- the choice picked for it (an id of choices()), or nil for the first
 local pickedSeller -- whom you picked food from, when they aren't on Hitchhiker: a key
 local filter -- the service the list of people is narrowed to, or nil
 local ordering = false -- the food and water panel is up...
 local order = { water = 1, bread = 1 } -- ...asking for this
-local requestRows, historyRows = {}, {}
 local selected -- the history ride picked
 
 local function size()
@@ -437,8 +437,6 @@ local NOBODY = {
         .. "in a city; anyone heard there stays listed for 10 minutes. A summon to a city gets you there too.",
 }
 local TILES = { { "summon", "Summons" }, { "portal", "Portals" }, { "food", "Food" }, { "ride", "Rides" } }
-local listed = {} -- the list's rows by kind ("heading", "group", "row"), made as they're needed
-
 -- "about 26 sec", "about 3 min"
 local function roughly(seconds)
     return "about " .. (seconds < 90 and ("%d sec"):format(seconds) or HH.Duration(seconds))
@@ -473,8 +471,8 @@ local function sentence(parts)
 end
 
 local function listRow(page, kind)
-    local pool = listed[kind] or { n = 0 }
-    listed[kind] = pool
+    local pool = page.listed[kind] or { n = 0 }
+    page.listed[kind] = pool
     pool.n = pool.n + 1
     local f = pool[pool.n]
     if f then
@@ -581,7 +579,7 @@ local function showLeaving(page, here)
         t:SetAlpha((n > 0 or t.service == filter) and 1 or 0.55) -- nobody there: it still opens, and says why
     end
 
-    for _, pool in pairs(listed) do
+    for _, pool in pairs(page.listed) do
         pool.n = 0
     end
     local y, shown = 0, 0
@@ -646,7 +644,7 @@ local function showLeaving(page, here)
     if not filter or filter == "ride" then
         persons("Drivers, to anywhere", by.ride)
     end
-    for _, pool in pairs(listed) do
+    for _, pool in pairs(page.listed) do
         for i = pool.n + 1, #pool do
             pool[i]:Hide()
         end
@@ -676,8 +674,6 @@ end
 ---------------------------------------------------------------------------
 -- Ride tab: choose a ride
 ---------------------------------------------------------------------------
-
-local choiceRows = {}
 
 -- Every way to `dest`: { id, service, o (D.Options'), p and asks (someone elsewhere) }. Who can take you now first,
 -- your favourites and then the cheapest on top; then what you can ask everyone for; then going yourself.
@@ -790,7 +786,7 @@ local function choiceRow(page, i)
         GameTooltip:Show()
     end)
     r:HookScript("OnLeave", hideTooltip)
-    choiceRows[i] = r
+    page.choices[i] = r
     return r
 end
 
@@ -819,16 +815,16 @@ local function showTrip(page, here)
     local current = list[1]
     for i, c in ipairs(list) do
         current = c.id == chosen and c or current
-        showChoice(choiceRows[i] or choiceRow(page, i), c)
-        choiceRows[i]:Show()
+        showChoice(page.choices[i] or choiceRow(page, i), c)
+        page.choices[i]:Show()
     end
-    for i = #list + 1, #choiceRows do
-        choiceRows[i]:Hide()
+    for i = #list + 1, #page.choices do
+        page.choices[i]:Hide()
     end
     for i, c in ipairs(list) do
-        choiceRows[i]:SetPicked(c == current)
+        page.choices[i]:SetPicked(c == current)
     end
-    trip.list:SetHeight(#list * (choiceRows[1]:GetHeight() + 4))
+    trip.list:SetHeight(#list * (page.choices[1]:GetHeight() + 4))
 
     -- The fare and the button.
     trip.choice, trip.option = current, current.o
@@ -1313,8 +1309,8 @@ updaters.Drive = function(page)
     local list = HH.OpenRequests()
     local shown = math.min(#list, REQUESTS)
     for i = 1, shown do
-        local r = requestRows[i] or requestRow(page.list, i)
-        requestRows[i] = r
+        local r = page.rows[i] or requestRow(page.list, i)
+        page.rows[i] = r
         local req = list[i]
         r.req, r.buyer = req, nil
         r:SetGlyph(req.service)
@@ -1342,14 +1338,14 @@ updaters.Drive = function(page)
     for _, p in ipairs(E.Buyers()) do
         if shown < REQUESTS then
             shown = shown + 1
-            requestRows[shown] = requestRows[shown] or requestRow(page.list, shown)
-            showBuyer(requestRows[shown], p)
+            page.rows[shown] = page.rows[shown] or requestRow(page.list, shown)
+            showBuyer(page.rows[shown], p)
         end
     end
-    for i = shown + 1, #requestRows do
-        requestRows[i]:Hide()
+    for i = shown + 1, #page.rows do
+        page.rows[i]:Hide()
     end
-    page.list:SetHeight(math.max(30, shown > 0 and shown * (requestRows[1]:GetHeight() + 4) or 0))
+    page.list:SetHeight(math.max(30, shown > 0 and shown * (page.rows[1]:GetHeight() + 4) or 0))
     page.empty:SetShown(shown == 0)
     if not HH.Connected() then
         page.empty:SetText("Connecting to other players...")
@@ -1507,15 +1503,15 @@ updaters.History = function(page)
     page.list:SetHeight(math.max(1, n * (historyHeight() + 4)))
     for i = 1, n do
         local ride = history[n - i + 1] -- newest first
-        local r = historyRows[i] or historyRow(page.list, i)
-        historyRows[i] = r
+        local r = page.rows[i] or historyRow(page.list, i)
+        page.rows[i] = r
         r.ride = ride
         showHistory(r, ride)
         r:SetPicked(ride == selected)
         r:Show()
     end
-    for i = n + 1, #historyRows do
-        historyRows[i]:Hide()
+    for i = n + 1, #page.rows do
+        page.rows[i]:Hide()
     end
     page.empty:SetShown(n == 0)
     local has = selected ~= nil and selected.partner ~= nil
@@ -1533,28 +1529,15 @@ end
 local function buildSettings(page)
     local heading = W.Label(page, "heading")
     heading:SetPoint("TOPLEFT", 0, 0)
-    heading:SetText("Theme")
-    page.themes = {}
-    for i, key in ipairs(T.ORDER) do
-        local info = T.THEMES[key]
-        local r = W.Radio(page, info.name)
-        r:SetPoint("TOPLEFT", 4, -24 - (i - 1) * 44)
-        r.label:SetFontObject(T.Font("body"))
-        local about = W.Label(page, "muted")
-        about:SetPoint("TOPLEFT", r.label, "BOTTOMLEFT", 0, -3)
-        about:SetText(info.about)
-        r.key = key
-        r:SetScript("OnClick", function()
-            HH.db.settings.theme = key
-            ns.UpdateWindow()
-        end)
-        page.themes[i] = r
-    end
-    local y = 56 - 24 - #T.ORDER * 44 - 14
-    page.reload = W.Button(page, "Reload to apply", 160, function()
-        C_UI.Reload()
-    end, "primary")
-    page.reload:SetPoint("TOPRIGHT", 0, 0)
+    heading:SetText("Look")
+    page.looks = W.Looks(page, math.min(contentWidth(), 480))
+    page.looks:SetPoint("TOPLEFT", 0, -26)
+    local y = -114
+    local tour = W.Button(page, "How it works", 130, function()
+        window:Hide()
+        HH.Welcome()
+    end)
+    tour:SetPoint("TOPRIGHT", 0, y - 50)
 
     local mm = W.Label(page, "heading")
     mm:SetPoint("TOPLEFT", 0, y - 56)
@@ -1640,10 +1623,7 @@ updaters.Settings = function(page)
     if page.onWorld.paint then
         page.onWorld:paint()
     end
-    local picked = HH.db.settings.theme
-    for _, r in ipairs(page.themes) do
-        r:SetChecked(r.key == picked)
-    end
+    page.looks:Update()
     if not page.limit:HasFocus() then
         local copper = HH.db.settings.autoPay
         page.limit:SetText(copper > 0 and HH.Money(copper) or "")
@@ -1652,8 +1632,6 @@ updaters.Settings = function(page)
         check:SetEnabled(HH.db.settings.elsewhere)
         check:SetAlpha(HH.db.settings.elsewhere and 1 or 0.4)
     end
-    local inUse = T.Current() == T.THEMES[picked]
-    page.reload:SetShown(not inUse)
 end
 
 ---------------------------------------------------------------------------
@@ -1759,7 +1737,7 @@ end
 -- Admin tab
 ---------------------------------------------------------------------------
 
-local adminRows, adminPick = {}, nil -- adminPick: the player picked in the list (a key)
+local adminPick -- the player picked in the list (a key)
 local ADMIN_ROWS = 8
 
 local function adminRow(parent, i)
@@ -1920,8 +1898,8 @@ updaters.Admin = function(page)
     end
     for i = 1, shown do
         local entry = players[i]
-        local r = adminRows[i] or adminRow(page.list, i)
-        adminRows[i] = r
+        local r = page.rows[i] or adminRow(page.list, i)
+        page.rows[i] = r
         r.who = entry.who
         local s = entry.summary
         r.text:SetText(("%s   %s   %s%s"):format(HH.Display(entry.who),
@@ -1932,8 +1910,8 @@ updaters.Admin = function(page)
         r.sel:SetShown(entry.who == adminPick)
         r:Show()
     end
-    for i = shown + 1, #adminRows do
-        adminRows[i]:Hide()
+    for i = shown + 1, #page.rows do
+        page.rows[i]:Hide()
     end
     page.empty:SetShown(#players == 0)
     if not page.copying and not page.detail:HasFocus() then
@@ -1942,11 +1920,168 @@ updaters.Admin = function(page)
 end
 
 ---------------------------------------------------------------------------
+-- Earners tab (developer accounts)
+---------------------------------------------------------------------------
+
+local board = { period = "today", fast = false, from = nil } -- what the list shows
+
+-- An estimate, to the silver, or yours to the copper; "+" when it's at least that.
+local function about(copper, r)
+    if r and r.you then
+        return HH.Money(copper)
+    end
+    return "~" .. HH.Money(math.floor(copper / 100 + 0.5) * 100) .. (r and r.least and "+" or "")
+end
+
+-- "31 trips", or "31 ratings" where only those are counted.
+local function tally(n, least)
+    return least and people(n, "rating", "ratings") or people(n, "trip", "trips")
+end
+
+local function earnerTip(self)
+    local r = self.row
+    GameTooltip:SetOwner(self, "ANCHOR_RIGHT")
+    GameTooltip:AddLine(HH.Display(r.key))
+    if r.you then
+        GameTooltip:AddLine("From your own history: what you were paid, tips too.", 1, 1, 1, true)
+    else
+        local each = r.price and " at " .. HH.Money(r.price) .. " each" or ""
+        GameTooltip:AddLine(tally(r.trips, r.least) .. " heard" .. each .. ".", 1, 1, 1, true)
+        GameTooltip:AddLine(("Heard on duty for %s, last %s ago."):format(HH.Duration(r.on), HH.Ago(HH.Now() - r.at)),
+            1, 1, 1, true)
+        if r.count then
+            GameTooltip:AddLine(("Ever, by their addon's count: %s%s."):format(tally(r.count, r.least),
+                r.price and ", " .. about(r.count * r.price, r) .. " at today's price" or ""), 1, 1, 1, true)
+        end
+        if r.least then
+            GameTooltip:AddLine("Not everyone rates, so it's at least this.", 0.7, 0.7, 0.7, true)
+        end
+    end
+    GameTooltip:Show()
+end
+
+local function earnerRow(page, i)
+    local height = historyHeight()
+    local r = W.PickRow(page.list, height)
+    r:SetPoint("TOPLEFT", 0, -(i - 1) * (height + 4))
+    r:SetPoint("RIGHT", page.list, "RIGHT", 0, 0)
+    r.name:SetPoint("RIGHT", r, "RIGHT", -170, 0)
+    r.sub:SetPoint("RIGHT", r, "RIGHT", -170, 0)
+    r:HookScript("OnEnter", earnerTip)
+    r:HookScript("OnLeave", hideTooltip)
+    return r
+end
+
+local function buildEarners(page)
+    local flat, width = W.Flat(), contentWidth()
+    page.periods = W.Choice(page, ns.Earners.PERIODS, 70, function(period)
+        board.period = period
+        ns.UpdateWindow()
+    end)
+    page.periods:SetPoint("TOPLEFT")
+    page.order = W.Choice(page, { { false, "Most gold" }, { true, "Fastest" } }, 92, function(fast)
+        board.fast = fast
+        ns.UpdateWindow()
+    end)
+    page.order:SetPoint("TOPRIGHT")
+
+    -- A total for each service; click one for its people only.
+    page.sums = {}
+    local n = 1
+    for _, src in ipairs(E.SOURCES) do
+        n = n + (src.prefix and 1 or 0)
+    end
+    local wide, tall = (width - 8 * (n - 1)) / n, flat and 66 or 62
+    local function total(key, name)
+        local i = #page.sums
+        local t = CreateFrame("Button", nil, page)
+        t:SetSize(wide, tall)
+        t:SetPoint("TOPLEFT", i * (wide + 8), flat and -42 or -30)
+        local box = W.Inset(t)
+        box:SetAllPoints()
+        box:SetFrameLevel(t:GetFrameLevel())
+        t.key = key
+        t.name = W.Label(t, "muted")
+        t.name:SetPoint("TOPLEFT", 12, -9)
+        t.name:SetText(name)
+        t.gold = W.Label(t, "heading")
+        t.gold:SetPoint("TOPLEFT", t.name, "BOTTOMLEFT", 0, -3)
+        t.who = W.Label(t, "muted")
+        t.who:SetPoint("TOPLEFT", t.gold, "BOTTOMLEFT", 0, -3)
+        t.who:SetPoint("RIGHT", -8, 0)
+        t.who:SetWordWrap(false)
+        t:SetScript("OnClick", function()
+            board.from = board.from ~= key and key or nil
+            ns.UpdateWindow()
+        end)
+        page.sums[i + 1] = t
+    end
+    total("Hitchhiker", "Hitchhiker")
+    for _, src in ipairs(E.SOURCES) do
+        if src.prefix then
+            total(src.key, src.name)
+        end
+    end
+
+    local watch = W.Check(page, "Keep listening while I'm logged in", "watch", HH.KeepListening)
+    watch:SetPoint("BOTTOMLEFT", 0, 2)
+    page.forget = W.Button(page, "Start over", 100, function()
+        ns.Earners.Clear()
+    end, "danger")
+    page.forget:SetPoint("BOTTOMRIGHT", 0, 0)
+    page.note = W.Label(page, "muted")
+    page.note:SetPoint("BOTTOMLEFT", 0, flat and 40 or 30)
+    page.note:SetWidth(width)
+    page.note:SetWordWrap(false)
+    local scroll
+    scroll, page.list = W.Scroll(page, width - (flat and 0 or 26))
+    scroll:SetPoint("TOPLEFT", 0, (flat and -42 or -30) - tall - 10)
+    scroll:SetPoint("BOTTOMRIGHT", flat and 0 or -26, flat and 64 or 50)
+    page.empty = W.Label(page.list, "muted")
+    page.empty:SetPoint("TOPLEFT", 0, -4)
+    page.empty:SetWidth(width - 30)
+    page.empty:SetText("Nobody's count has gone up yet. A driver needs to be heard twice, with a trip in between, and "
+        .. "most of them speak every five to nine minutes.")
+end
+
+updaters.Earners = function(page)
+    page.periods:SetPicked(board.period)
+    page.order:SetPicked(board.fast)
+    local rows, sums, watched = ns.Earners.Board(board.period, board.fast, board.from)
+    for _, t in ipairs(page.sums) do
+        local s = sums[t.key]
+        t.gold:SetText(s and about(s.gold, s) or "-")
+        t.who:SetText(s and people(s.people, "driver", "drivers") .. ", " .. tally(s.trips, s.least) or "nothing yet")
+        t:SetAlpha((board.from == nil or board.from == t.key) and 1 or 0.45)
+    end
+    for i, row in ipairs(rows) do
+        local r = page.rows[i] or earnerRow(page, i)
+        page.rows[i], r.row = r, row
+        r:SetGlyph(row.service or "ride")
+        r.name:SetText(("%d.  %s%s"):format(i, HH.Display(row.key), row.you and W.Color("accent", "  you") or ""))
+        local src = E.Source(row.from)
+        r.sub:SetText(table.concat({ src and src.name or row.from, tally(row.trips, row.least), row.rank },
+            "  \194\183  "))
+        r.amount:SetText(row.gold > 0 and about(row.gold, row) or "price unknown")
+        r.after:SetText(row.rate and about(row.rate, row) .. " an hour" or "heard too briefly")
+        r:SetPicked(row.you)
+        r:Show()
+    end
+    for i = #rows + 1, #page.rows do
+        page.rows[i]:Hide()
+    end
+    page.list:SetHeight(math.max(40, #rows * (historyHeight() + 4)))
+    page.empty:SetShown(#rows == 0)
+    page.note:SetText(("Estimates: trips they announce, at the price they ask. %s heard since %s."):format(
+        people(watched, "driver", "drivers"), (date("%b %d", ns.Earners.Since()):gsub(" 0", " "))))
+end
+
+---------------------------------------------------------------------------
 -- Window
 ---------------------------------------------------------------------------
 
 local BUILDERS = { Ride = buildRide, Drive = buildDrive, History = buildHistory, Settings = buildSettings,
-    Debug = buildDebug, Admin = buildAdmin }
+    Debug = buildDebug, Admin = buildAdmin, Earners = buildEarners }
 
 function ns.UpdateWindow()
     if not window or not window:IsShown() then
@@ -1983,27 +2118,32 @@ local function selectTab(i)
     ns.UpdateWindow()
 end
 
-local function create()
+-- The window in the look in use: { window, pages, names, pick }.
+local windows = W.Copies(function()
     local width, height = size()
+    local made = { pages = {}, names = { "Ride", "Drive", "History", "Settings" } }
     window = W.Window("HitchhikerWindow", "Hitchhiker", width, height)
-    W.Place(window, "windowPoint", { "CENTER", UIParent, "CENTER", 0, 40 })
+    made.window = window
     W.Movable(window, "windowPoint", window.header)
 
-    tabNames = { "Ride", "Drive", "History", "Settings" }
     if HH.IsDev() then
-        tabNames[#tabNames + 1] = "Debug"
+        table.insert(made.names, "Debug")
     end
     if HH.IsDev() or HH.IsAdmin() then
-        tabNames[#tabNames + 1] = "Admin"
+        table.insert(made.names, "Admin")
     end
-    for i, name in ipairs(tabNames) do
+    if HH.IsDev() then
+        table.insert(made.names, "Earners")
+    end
+    for i, name in ipairs(made.names) do
         local page = CreateFrame("Frame", nil, window.content)
+        page.rows, page.choices, page.listed = {}, {}, {}
         page:SetAllPoints()
         page:Hide()
         BUILDERS[name](page)
-        pages[i] = page
+        made.pages[i] = page
     end
-    pickTab = W.Tabs(window, tabNames, selectTab)
+    made.pick = W.Tabs(window, made.names, selectTab)
 
     -- The pickup and the request ages move while the window is up.
     local elapsed = 0
@@ -2018,8 +2158,35 @@ local function create()
         HH.AskDuty()
         ns.UpdateWindow()
     end)
-    selectTab(1)
+    return made
+end)
+
+local function create()
+    local made = windows()
+    window, pages, tabNames, pickTab = made.window, made.pages, made.names, made.pick
+    _G.HitchhikerWindow = window
+    W.Place(window, "windowPoint", { "CENTER", UIParent, "CENTER", 0, 40 })
+    selectTab(math.min(tab or 1, #pages))
 end
+
+-- Another look: the same tab, place and words in the other window.
+HH.On("Theme", function()
+    if not window then
+        return
+    end
+    local old, was, shown = window, pages[1], window:IsShown()
+    old:Hide()
+    create()
+    local ride = pages[1]
+    ride.to:SetText(was.to:GetText())
+    ride.list.named = was.list.named
+    ride.list:Hide()
+    ride.trip.fare:SetText(was.trip.fare:GetText())
+    ride.order.fare:SetText(was.order.fare:GetText())
+    if shown then
+        window:Show()
+    end
+end)
 
 --- Open the window on a tab (1 Ride, 2 Drive, 3 History, 4 Settings), or close it if it's up on that tab.
 function HH.Toggle(i)
@@ -2033,6 +2200,15 @@ function HH.Toggle(i)
     end
     window:Show()
     selectTab(i)
+end
+
+--- What the ways in from the minimap and /hh open: the tour for a new player, once, else the window.
+function HH.Open(i)
+    if i == 1 and not HH.db.settings.welcomed then
+        HH.Welcome()
+    else
+        HH.Toggle(i)
+    end
 end
 
 --- Open the Ride tab on the best match for `text`.
@@ -2074,6 +2250,7 @@ local HELP = {
     "/hh  open the window",
     "/hh to Booty Bay  how to get there",
     "/hh food  order food and water",
+    "/hh tour  how it works, and the looks",
     "/hh stop  stop the arrow that takes you somewhere on your own",
     "/hh drive  go on or off duty",
     "/hh cancel  call off your ride",
@@ -2085,7 +2262,9 @@ SlashCmdList.HITCHHIKER = function(msg)
     local cmd, rest = (msg or ""):match("^%s*(%S*)%s*(.-)%s*$")
     cmd = cmd:lower()
     if cmd == "" then
-        HH.Toggle(1)
+        HH.Open(1)
+    elseif cmd == "welcome" or cmd == "tour" then
+        HH.Welcome()
     elseif cmd == "drive" then
         HH.db.settings.driving = not HH.db.settings.driving
         HH.Print(HH.db.settings.driving and "You're on duty: new requests pop up." or "You're off duty.")

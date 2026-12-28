@@ -11,7 +11,7 @@ local NAME = "Hitchhiker"
 local SETTINGS_TAB = 4
 
 local function click(mouseButton)
-    HH.Toggle(mouseButton == "RightButton" and SETTINGS_TAB or 1)
+    HH.Open(mouseButton == "RightButton" and SETTINGS_TAB or 1)
 end
 
 function Hitchhiker_OnAddonCompartmentClick(_, mouseButton)

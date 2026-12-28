@@ -43,7 +43,8 @@ It lists Hitchhiker players, **Wuber's Warlocks and Wuber Eats Mages**, and Mage
 
 - **Public ratings like a rideshare app:** "4.8 stars from 23, 1 report", built from everyone's rides with that player.
 - **An arrow all the way:** to the customer, or stop by stop when you go on your own. It uses [Polestar](https://github.com/fitzforge/polestar)'s arrow and routes when you have it, then TomTom's (Questie's too), then its own.
-- **Three looks:** Classic (the game's own frames), Rideshare (clean white) and Rideshare dark.
+- **Three looks:** Classic (the game's own frames), Rideshare (clean white) and Rideshare dark. Click one and it changes right away, no reload.
+- **A short tour** the first time you open it: every kind of trip, step by step.
 - A minimap button, the addon compartment, and `/hh`.
 
 ## Getting somewhere

@@ -285,7 +285,8 @@ HH.DEFAULTS = {
     otherFaction = false, -- also show requests from the other faction
     minFare = 0, -- copper: hide rides that pay less
     motion = true, -- the ride card's moving route and portal (UI/Stage.lua)
-    theme = "classic", -- Theme.lua; takes effect on the next reload
+    theme = "classic", -- Theme.lua
+    watch = true, -- on developer accounts only: always listen, for the Earners tab (Earners.lua)
     debug = true, -- developer mode, on developer accounts only (HH.IsDev)
     navigate = true, -- driving: an arrow and map line to the pickup, then the destination (UI/Nav.lua)
     cardPoint = nil, -- where the ride card was dragged to
@@ -298,11 +299,15 @@ HH.DEFAULTS = {
 function HH.InitDB()
     HitchhikerDB = type(HitchhikerDB) == "table" and HitchhikerDB or {}
     local db = HitchhikerDB
+    local new = type(db.settings) ~= "table"
     db.settings = type(db.settings) == "table" and db.settings or {}
     for k, v in pairs(HH.DEFAULTS) do
         if db.settings[k] == nil then
             db.settings[k] = v
         end
+    end
+    if db.settings.welcomed == nil then
+        db.settings.welcomed = not new -- the tour is for new players (UI/Welcome.lua)
     end
     db.blocked = type(db.blocked) == "table" and db.blocked or {} -- key -> { at = time, reason = text }
     db.people = type(db.people) == "table" and db.people or {} -- key -> { rides, stars, rated, reports }

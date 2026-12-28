@@ -8,9 +8,9 @@ local HH, W = ns.HH, ns.W
 
 local WIDTH = 360
 local panel, current
-local reasonButtons = {}
 
 local function show(m)
+    panel.mode = m
     panel.rate:SetShown(m == "rate")
     panel.report:SetShown(m == "report")
     panel.log:SetShown(m == "log")
@@ -44,24 +44,17 @@ local function page(parent)
     return f
 end
 
-local function create()
+local copy = W.Copies(function()
     local flat = W.Flat()
     panel = W.Panel("HitchhikerRate", UIParent, "card")
+    local reasonButtons = {}
+    panel.reasons = reasonButtons
     panel:SetSize(WIDTH, 150)
     panel:SetFrameStrata("DIALOG")
     panel:Hide()
-    W.Place(panel, "ratePoint", { "CENTER", UIParent, "CENTER", 0, 120 })
-    W.Movable(panel, "ratePoint")
-    table.insert(UISpecialFrames, "HitchhikerRate")
-    if _G.SideQuestPlane and type(_G.SideQuestPlane.RegisterMover) == "function" then
-        panel.planeMover = _G.SideQuestPlane.RegisterMover("HitchhikerRate", "Hitchhiker ride rating", panel, {
-            visibleOnly = true,
-            flowOrder = 94,
-            defaultPosition = function()
-                W.Place(panel, "ratePoint", { "CENTER", UIParent, "CENTER", 0, 120 })
-            end,
-        })
-    end
+    W.Dock(panel, "ratePoint", { "CENTER", UIParent, "CENTER", 0, 120 }, "HitchhikerRate", "Hitchhiker ride rating",
+        { flowOrder = 94 })
+    W.Closable("HitchhikerRate")
 
     panel.title = W.Label(panel, "heading")
     panel.title:SetPoint("TOPLEFT", 18, -18)
@@ -178,19 +171,18 @@ local function create()
         panel:Hide()
     end, "primary")
     done:SetPoint("BOTTOMRIGHT", -16, 16)
-end
+    return panel
+end)
 
 local function open(ride, m)
-    if not panel then
-        create()
-    end
+    panel = copy()
     current = ride
     local t, sub = title(ride)
     panel.title:SetText(t)
     panel.sub:SetText(sub)
     paintStars(ride.stars)
     local reasons = HH.Reasons(ride)
-    for i, c in ipairs(reasonButtons) do
+    for i, c in ipairs(panel.reasons) do
         c.label:SetText(reasons[i] or "")
         c:SetShown(reasons[i] ~= nil)
         c:SetChecked(false)
@@ -213,6 +205,27 @@ function HH.ShowLog(ride)
     panel.log.box:HighlightText()
     panel.log.box:SetFocus()
 end
+
+-- Another look: the panel that's up moves over, with what you'd picked and typed.
+HH.On("Theme", function()
+    local old = panel
+    if not old then
+        return
+    end
+    local shown = old:IsShown()
+    old:Hide()
+    panel = copy()
+    panel:Settle()
+    if shown and old.mode == "log" then
+        HH.ShowLog(current)
+    elseif shown then
+        open(current, old.mode)
+        panel.report.note:SetText(old.report.note:GetText())
+        for i, c in ipairs(panel.reasons) do
+            c:SetChecked(old.reasons[i]:GetChecked())
+        end
+    end
+end)
 
 -- Ask after every ride of yours that got as far as a driver; not after a request nobody took, and not for the
 -- test driver's seat.

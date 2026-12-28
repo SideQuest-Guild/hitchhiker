@@ -22,6 +22,7 @@ ImageMagick's own SVG renderer drops gradients and dashed strokes.
     (never on its channel, never claiming to be it, and above your fare only on a click),
     `Comm.lua` the channel, whispers and the actions the UI calls, `Cast.lua` moves portal and summon rides along
     from casts, group changes and landing, `Sample.lua` developer mode's made-up riders, history and ratings,
+    `Earners.lua` developer accounts' estimate of what drivers make,
     `Trade.lua` paying by trade. None of these draw frames (Trade.lua's strip aside).
   - `UI/`: `MapPins.lua` the markers on the world map and Forever's flight map (`TaxiFrame`, not `FlightMapFrame`),
     `Theme.lua` the looks (Classic, Rideshare, Rideshare dark), `Widgets.lua` every builder in the theme in
@@ -29,7 +30,7 @@ ImageMagick's own SVG renderer drops gradients and dashed strokes.
     ride cards (with the secure Follow and Cast button),
     `Nav.lua` the arrow for drivers and trips on your own (`HH.Travel`) and the world-map overlay, `RouteMap.lua` a trip on the
     game's own map art (Choose a ride), `Rate.lua` rating/report/log, `Window.lua` the tabs
-    and slash commands, `Minimap.lua` the LibDBIcon button.
+    and slash commands, `Welcome.lua` the tour for new players, `Minimap.lua` the LibDBIcon button.
   - `Media/`: `icon.tga`/`icon-square.tga` (the route tile), shapes for the flat themes (`circle`, `ring`,
     `square`, `star`, `shadow`), and Inter (OFL). `Libs/`: LibStub, CallbackHandler, LibDataBroker, LibDBIcon.
 - `tests/run_tests.lua` runs everything but `UI/` outside the game against a fake client. `tests/preview/` builds the
@@ -39,7 +40,12 @@ ImageMagick's own SVG renderer drops gradients and dashed strokes.
   zeppelin from the client's own tables (wago.tools); run it with the new `BUILD` after a game update.
 
 ## Themes
-- Frames are built once, in the theme picked at load; changing it takes a reload (Settings tab).
+- A frame is drawn once, in the look in use. `T.Pick` changes the look without a reload: it fires "Theme", and each file
+  swaps in its frame for that look (`W.Copies`, one per look, used again when you come back), moves over what's going on
+  and hides the old one. A new top-level frame needs both, or it stays in the old look. A page's rows live on the page
+  (`page.rows`), never in a file's local, or two looks share them.
+- `T.Pick` waits for the end of a fight, since the secure button can't be swapped in one.
+- Two copies share a global name; `W.Dock`'s `Settle` and the window files point it at the one in use.
 - Build UI only through `Widgets.lua` (`W.Button`, `W.Label` roles, `W.Surface`, ...), so every theme gets it.
   Colours in text go through `W.Color(role, text)`, never fixed codes: gold on white is unreadable.
 - `SetScript` on a widget drops the hooks `Widgets.lua` put on it (placeholders, hover); use `HookScript`.
@@ -58,6 +64,13 @@ ImageMagick's own SVG renderer drops gradients and dashed strokes.
   its history, people, blocks and votes are written straight to the saved data. Sample rides are test rides
   marked `sample`, so they're never shared, answered for, asked about or banned; Clear removes every trace by
   name. A test checks no sample name ever reaches `SendAddonMessage`.
+
+## The Earners tab
+- Developer accounts only (`HH.IsDev`), and only from what drivers announce to everyone: trips done, and the price asked.
+  Never add a message, a question or a field to learn what someone earns, and never record it on other accounts.
+- Show it as an estimate. Muber gives ratings, not trips, so its numbers are "at least". Wuber Eats Mages give only a
+  rank, so they aren't on it.
+- `settings.watch` keeps that account in the other services' channels for as long as it's logged in.
 
 ## Working
 - Before you commit: `luajit tests/run_tests.lua`, `luajit tests/preview/record.lua` and `luacheck Hitchhiker tests`. CI

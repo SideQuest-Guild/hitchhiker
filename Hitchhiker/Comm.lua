@@ -1042,7 +1042,7 @@ function HH.KeepListening()
     local t = now()
     crowded = false
     for _, src in ipairs(E.SOURCES) do
-        local names = t < listenUntil and E.Channels(src) or {}
+        local names = (t < listenUntil or HH.Watching()) and E.Channels(src) or {}
         local on, wanted, n, speaks = listening[src.key] or {}, {}, 0, false
         for _, name in ipairs(names) do
             wanted[name] = true

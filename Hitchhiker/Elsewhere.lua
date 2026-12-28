@@ -229,6 +229,9 @@ end
 local function keep(p)
     people[p.key .. " " .. p.service] = p
     prune(p.heard)
+    if not p.sample then
+        HH.Fire("Heard", p)
+    end
     HH.Fire("Duty")
 end
 

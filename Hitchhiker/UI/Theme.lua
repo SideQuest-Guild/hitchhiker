@@ -1,6 +1,7 @@
 -- Hitchhiker/UI/Theme.lua
--- The looks the window, ride card, popup and rating panel can wear (Settings tab; applies on the next reload,
--- since frames are drawn once):
+-- The looks the window, ride card, popup and rating panel can wear, picked in the tour or on the Settings tab. A frame
+-- is drawn once, in the look in use, so each file keeps a copy for every look it's been shown in (W.Copies) and swaps
+-- them on "Theme":
 --   classic        the game's own frames and fonts
 --   rideshare      a rideshare app's: white sheets, black type, grey inputs, black buttons, Inter
 --   rideshareDark  the same app's dark mode: black sheets, white type, white buttons
@@ -107,17 +108,43 @@ function T.Font(role)
     return "HitchhikerFont_" .. role
 end
 
--- Makes the theme's font objects. Called once, after the saved setting is read.
+local fonts = {} -- role -> the font object the flat themes share
+
+-- Takes the saved look, and gives the flat themes' font objects its colours.
 function T.Load()
     current = T.THEMES[HH.db.settings.theme] or T.THEMES.classic
     if not current.flat then
         return
     end
     for role, spec in pairs(FLAT_FONTS) do
-        local font = CreateFont("HitchhikerFont_" .. role)
+        local font = fonts[role] or CreateFont("HitchhikerFont_" .. role)
+        fonts[role] = font
         font:SetFont(HH.MEDIA .. spec[1] .. ".ttf", spec[2], "")
         local c = role == "muted" and current.muted or current.text
         font:SetTextColor(c[1], c[2], c[3])
         font:SetJustifyH("LEFT")
     end
 end
+
+--- Whether a look was picked that isn't on yet: the ride card's secure button can't be swapped in a fight.
+function T.Waiting()
+    return T.Current() ~= (T.THEMES[HH.db.settings.theme] or T.THEMES.classic)
+end
+
+--- Wear look `key` from now on: at once, or when the fight is over.
+function T.Pick(key)
+    HH.db.settings.theme = key
+    if T.Waiting() and not InCombatLockdown() then
+        T.Load()
+        HH.Fire("Theme")
+    end
+    HH.Fire("Changed")
+end
+
+local events = CreateFrame("Frame")
+events:RegisterEvent("PLAYER_REGEN_ENABLED")
+events:SetScript("OnEvent", function()
+    if HH.db and T.Waiting() then
+        T.Pick(HH.db.settings.theme)
+    end
+end)

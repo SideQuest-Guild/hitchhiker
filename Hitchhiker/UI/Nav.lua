@@ -30,10 +30,7 @@ local function navOn()
 end
 
 --- A small movable panel: a rotating arrow, the goal's label and place, distance and ETA.
-local function createArrow()
-    if arrowFrame then
-        return arrowFrame
-    end
+local arrow = W.Copies(function()
     local f = W.Panel("HitchhikerArrow", UIParent, "panel")
     f:SetSize(170, 76)
     f:SetFrameStrata("MEDIUM")
@@ -54,17 +51,8 @@ local function createArrow()
     f:SetScript("OnLeave", function()
         GameTooltip:Hide()
     end)
-    W.Place(f, "arrowPoint", { "TOP", UIParent, "TOP", 0, -120 })
-    W.Movable(f, "arrowPoint")
-    if _G.SideQuestPlane and type(_G.SideQuestPlane.RegisterMover) == "function" then
-        f.planeMover = _G.SideQuestPlane.RegisterMover("HitchhikerArrow", "Hitchhiker arrow", f, {
-            visibleOnly = true,
-            flowOrder = 93,
-            defaultPosition = function()
-                W.Place(f, "arrowPoint", { "TOP", UIParent, "TOP", 0, -120 })
-            end,
-        })
-    end
+    W.Dock(f, "arrowPoint", { "TOP", UIParent, "TOP", 0, -120 }, "HitchhikerArrow", "Hitchhiker arrow",
+        { flowOrder = 93 })
 
     f.icon = f:CreateTexture(nil, "ARTWORK")
     f.icon:SetTexture(ARROW)
@@ -124,14 +112,14 @@ local function createArrow()
         f.detail:SetText(table.concat(parts, "  "))
         f:SetHeight(42 + f.label:GetStringHeight() + 6 + f.detail:GetStringHeight() + 12)
     end)
-    arrowFrame = f
     return f
-end
+end)
 
 -- Shows or hides our own arrow: only with a goal no other arrow took.
 local function updateArrowShown()
     if currentGoal and not arrowBy then
-        createArrow():Show()
+        arrowFrame = arrowFrame or arrow()
+        arrowFrame:Show()
     elseif arrowFrame then
         arrowFrame:Hide()
     end
@@ -479,6 +467,16 @@ events:SetScript("OnEvent", function(_, event, name)
             end
         end)
     end
+end)
+
+HH.On("Theme", function()
+    if arrowFrame then
+        arrowFrame:Hide()
+        arrowFrame = arrow()
+        arrowFrame:Settle()
+        updateArrowShown()
+    end
+    overlayRedraw()
 end)
 
 HH.On("Changed", function()

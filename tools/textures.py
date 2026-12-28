@@ -154,6 +154,14 @@ def icons() -> None:
     p.line((12, 3.6), (19, 6.4), (19, 12), (16.6, 17), (12, 20.4), (7.4, 17), (5, 12), (5, 6.4), (12, 3.6))
     p.save("shield")
 
+    p = Pen()  # two stacks of coins: who earns what
+    for x, ys in ((7.6, (18.4, 14.6)), (16.4, (18.4, 14.6, 10.8, 7))):
+        for y in ys:
+            p.arc(x, y - 1.2, 3.9, 1.7, 0, 360, width=1.6)
+        p.line((x - 3.9, ys[-1] - 1.2), (x - 3.9, ys[0] - 1.2), width=1.6)
+        p.line((x + 3.9, ys[-1] - 1.2), (x + 3.9, ys[0] - 1.2), width=1.6)
+    p.save("coins")
+
     p = Pen()
     p.line((9.5, 6), (15.5, 12), (9.5, 18), width=2.4)
     p.save("chevron")

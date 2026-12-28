@@ -14,6 +14,12 @@ there.
 
 ![A portal, open and counting down](curseforge/screenshots/portal-dark.png)
 
+## The first time
+
+Opening Hitchhiker for the first time shows how it works: a ride, a portal, a summon and an order played step by step,
+what you could sell yourself, and the three looks to pick from. **How it works** on the Settings tab, or `/hh tour`,
+shows it again.
+
 ## Getting somewhere
 
 1. Open the window (`/hh`, the minimap button, or the addon list on the minimap) on the **Ride** tab.
@@ -272,7 +278,8 @@ pay best.
 
 ## Looks
 
-On the **Settings** tab, pick how Hitchhiker looks, then press **Reload to apply**:
+On the **Settings** tab, or in the tour, click how Hitchhiker should look. Everything changes right away, with your place,
+your ride and what you typed as they were. In a fight it waits until the fight is over.
 
 - **Classic:** the game's own frames and fonts.
 - **Rideshare:** like a rideshare app: white sheets, black type and buttons, a blue Accept on ride requests.
@@ -285,6 +292,7 @@ The Settings tab also hides or shows the minimap button. Left-click it for the w
 - `/hh` or `/hitchhiker`: the window
 - `/hh to Booty Bay`: the ways to get there
 - `/hh food`: order food and water
+- `/hh tour`: how it works, and the looks
 - `/hh drive`: on or off duty
 - `/hh stop`: stop the arrow that takes you somewhere on your own
 - `/hh cancel`: call off your ride

@@ -677,7 +677,9 @@ local function updateAll()
 end
 HH.UpdateCard = updateAll
 
-local function create(isMain)
+local create = {} -- [isMain]: gives that card in the look in use
+
+local function build(isMain)
     local th = W.Theme()
     local name = isMain and "HitchhikerCard" or "HitchhikerTestCard"
     local key = isMain and "cardPoint" or "testCardPoint"
@@ -691,26 +693,16 @@ local function create(isMain)
     card:SetSize(WIDTH, 160)
     card:SetFrameStrata("MEDIUM")
     card:Hide()
-    local function defaultPoint()
-        W.Place(card, key, isMain and { "TOPLEFT", UIParent, "TOPLEFT", 80, -80 }
-            or { "TOPLEFT", UIParent, "TOPLEFT", 80 + WIDTH + 16, -80 })
-    end
-    defaultPoint()
-    W.Movable(card, key)
+    W.Dock(card, key, { "TOPLEFT", UIParent, "TOPLEFT", isMain and 80 or 80 + WIDTH + 16, -80 }, name,
+        isMain and "Hitchhiker ride card" or "Hitchhiker test ride card", {
+            flowOrder = isMain and 90 or 91,
+            flowLocked = isMain, -- the secure button can't be moved in combat either
+            afterFlow = isMain and function()
+                local seat = card.seat()
+                updateSecure(card, seat and HH.Ride(seat))
+            end or nil,
+        })
     card.dragLocked = InCombatLockdown -- the secure button can't follow it in a fight
-    if _G.SideQuestPlane and type(_G.SideQuestPlane.RegisterMover) == "function" then
-        card.planeMover = _G.SideQuestPlane.RegisterMover(isMain and "HitchhikerCard" or "HitchhikerTestCard",
-            isMain and "Hitchhiker ride card" or "Hitchhiker test ride card", card, {
-                visibleOnly = true,
-                flowOrder = isMain and 90 or 91,
-                flowLocked = isMain, -- the secure button can't be moved in combat either
-                defaultPosition = defaultPoint,
-                afterFlow = isMain and function()
-                    local seat = card.seat()
-                    updateSecure(card, seat and HH.Ride(seat))
-                end or nil,
-            })
-    end
     card:HookScript("OnDragStart", function()
         if secure and card.isMain and not InCombatLockdown() then
             secure:Hide() -- back in place when the drag ends
@@ -794,6 +786,7 @@ local function create(isMain)
         secure:SetAttribute("useOnKeyDown", false)
         secure:SetAttribute("type", "macro")
         secure:Hide()
+        card.secure = secure
     end
 
     -- The countdowns, the yards left, the spell on its way.
@@ -805,10 +798,41 @@ local function create(isMain)
             update(card)
         end
     end)
-    cards[#cards + 1] = card
+    return card
+end
+create[true] = W.Copies(function()
+    return build(true)
+end)
+create[false] = W.Copies(function()
+    return build(false)
+end)
+
+-- Both cards in the look in use.
+local function deal()
+    cards = { create[true](), create[false]() }
+    secure = cards[1].secure
+    updateAll()
 end
 
 HH.On("Changed", updateAll)
+
+-- Another look, never in a fight (Theme.lua): the ride goes on, on the other cards.
+HH.On("Theme", function()
+    if not cards[1] then
+        return
+    end
+    secure:Hide()
+    secure:SetAttribute("macrotext", nil)
+    for _, card in ipairs(cards) do
+        card:Hide()
+        card.ride = nil
+    end
+    cards = {}
+    create[true]():Settle()
+    create[false]():Settle()
+    deal()
+    _G[secure:GetName()] = secure
+end)
 
 -- Someone took your request, or it's your turn: the portal is open, or the summon is yours to take. Worth hearing from
 -- another window.
@@ -859,8 +883,7 @@ events:RegisterEvent("GROUP_ROSTER_UPDATE")
 events:RegisterEvent("PLAYER_REGEN_ENABLED")
 events:SetScript("OnEvent", function(_, event)
     if event == "PLAYER_LOGIN" then
-        create(true)
-        create(false)
+        deal()
     end
     updateAll()
 end)

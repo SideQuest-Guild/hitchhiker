@@ -29,6 +29,7 @@ Network.lua
 Directory.lua
 Ledger.lua
 Elsewhere.lua
+Earners.lua
 Booking.lua
 Comm.lua
 Cast.lua
@@ -44,4 +45,5 @@ UI\RouteMap.lua
 UI\MapPins.lua
 UI\Rate.lua
 UI\Window.lua
+UI\Welcome.lua
 UI\Minimap.lua

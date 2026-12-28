@@ -45,24 +45,14 @@ local function close(answer)
     C_Timer.After(0.2, showNext)
 end
 
-local function create()
+local copy = W.Copies(function()
     local th = W.Theme()
     frame = W.Panel("HitchhikerRequest", UIParent, "card")
     frame:SetSize(WIDTH, th.flat and 262 or 236)
     frame:SetFrameStrata("DIALOG")
-    frame:SetPoint("TOP", 0, -120)
     frame:Hide()
-    W.Movable(frame, "requestPoint")
-    W.Place(frame, "requestPoint", { "TOP", UIParent, "TOP", 0, -120 })
-    if _G.SideQuestPlane and type(_G.SideQuestPlane.RegisterMover) == "function" then
-        frame.planeMover = _G.SideQuestPlane.RegisterMover("HitchhikerRequest", "Hitchhiker ride request", frame, {
-            visibleOnly = true,
-            flowOrder = 92,
-            defaultPosition = function()
-                W.Place(frame, "requestPoint", { "TOP", UIParent, "TOP", 0, -120 })
-            end,
-        })
-    end
+    W.Dock(frame, "requestPoint", { "TOP", UIParent, "TOP", 0, -120 }, "HitchhikerRequest", "Hitchhiker ride request",
+        { flowOrder = 92 })
 
     frame.icon = W.Glyph(frame, "ride", 20, th.text)
     frame.icon:SetPoint("TOPLEFT", 16, -15)
@@ -145,7 +135,8 @@ local function create()
             close(false)
         end
     end)
-end
+    return frame
+end)
 
 local KIND = { ride = "Ride", portal = "Portal", summon = "Summon", food = "Food and water" }
 
@@ -244,6 +235,22 @@ HH.On("Buyer", function(p)
     end
 end)
 
+-- Another look: the request that's up moves over, with the seconds it has left.
+HH.On("Theme", function()
+    if not frame then
+        return
+    end
+    local shownAt = frame.shownAt
+    frame:Hide()
+    frame = copy()
+    frame:Settle()
+    if showing then
+        fill(showing)
+        frame.shownAt = shownAt
+        frame:Show()
+    end
+end)
+
 function HH.ShowWaitingRequests()
     for _, req in ipairs(HH.OpenRequests()) do
         queue[#queue + 1] = req
@@ -253,4 +260,6 @@ end
 
 local events = CreateFrame("Frame")
 events:RegisterEvent("PLAYER_LOGIN")
-events:SetScript("OnEvent", create)
+events:SetScript("OnEvent", function()
+    frame = copy()
+end)

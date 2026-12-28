@@ -153,29 +153,31 @@ function HH.TradeText(ride, gold)
         or "Check it, then press Trade."
 end
 
+local bars -- gives the strip in the look in use
+
 local function makeBar()
     local W = ns.W
-    bar = W.Panel(nil, TradeFrame, "card")
-    bar:SetPoint("TOPLEFT", TradeFrame, "BOTTOMLEFT", 0, -6)
-    bar:SetPoint("TOPRIGHT", TradeFrame, "BOTTOMRIGHT", 0, -6)
-    bar.line = W.Label(bar, "heading", "CENTER")
-    bar.line:SetPoint("TOPLEFT", 14, -12)
-    bar.line:SetPoint("TOPRIGHT", -14, -12)
-    bar.note = W.Label(bar, "muted", "CENTER")
-    bar.note:SetPoint("TOPLEFT", bar.line, "BOTTOMLEFT", 0, -5)
-    bar.note:SetPoint("TOPRIGHT", bar.line, "BOTTOMRIGHT", 0, -5)
-    bar.extra = W.Label(bar, "muted", "CENTER")
-    bar.extra:SetPoint("TOPLEFT", bar.note, "BOTTOMLEFT", 0, -5)
-    bar.extra:SetPoint("TOPRIGHT", bar.note, "BOTTOMRIGHT", 0, -5)
+    local made = W.Panel(nil, TradeFrame, "card")
+    made:SetPoint("TOPLEFT", TradeFrame, "BOTTOMLEFT", 0, -6)
+    made:SetPoint("TOPRIGHT", TradeFrame, "BOTTOMRIGHT", 0, -6)
+    made.line = W.Label(made, "heading", "CENTER")
+    made.line:SetPoint("TOPLEFT", 14, -12)
+    made.line:SetPoint("TOPRIGHT", -14, -12)
+    made.note = W.Label(made, "muted", "CENTER")
+    made.note:SetPoint("TOPLEFT", made.line, "BOTTOMLEFT", 0, -5)
+    made.note:SetPoint("TOPRIGHT", made.line, "BOTTOMRIGHT", 0, -5)
+    made.extra = W.Label(made, "muted", "CENTER")
+    made.extra:SetPoint("TOPLEFT", made.note, "BOTTOMLEFT", 0, -5)
+    made.extra:SetPoint("TOPRIGHT", made.note, "BOTTOMRIGHT", 0, -5)
+    return made
 end
 
 local function showBar(line, role, note, extra)
     if not TradeFrame then
         return
     end
-    if not bar then
-        makeBar()
-    end
+    bars = bars or ns.W.Copies(makeBar)
+    bar = bar or bars()
     bar.line:SetText(ns.W.Color(role, line))
     bar.note:SetText(note)
     bar.extra:SetText(extra or "")
@@ -246,6 +248,19 @@ function handlers.UI_INFO_MESSAGE(_, text)
         HH.Paid(gold)
     end
 end
+
+HH.On("Theme", function()
+    if bar then
+        local shown = bar:IsShown()
+        bar:Hide()
+        bar = nil
+        if shown and partnerTrade then
+            refresh()
+        elseif shown then
+            handlers.TRADE_SHOW()
+        end
+    end
+end)
 
 local events = CreateFrame("Frame")
 for event in pairs(handlers) do

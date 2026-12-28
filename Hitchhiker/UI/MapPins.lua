@@ -69,6 +69,15 @@ local function layer(f, texture, size, level, sub, add)
     return t
 end
 
+-- The price in the look's type, and always the map's own colour.
+local function letter(f)
+    f.price:SetFontObject(ns.Theme.Font("small"))
+    if W.Flat() then
+        f.price:SetFont(HH.MEDIA .. "Inter-Bold.ttf", 11, "")
+    end
+    f.price:SetTextColor(PRICE[1], PRICE[2], PRICE[3])
+end
+
 -- A marker: a portal in a gold rim with a price tag behind it. `hollow` leaves the middle to an icon of the game's.
 local function createPin(parent, hollow)
     local f = CreateFrame("Button", nil, parent)
@@ -86,10 +95,7 @@ local function createPin(parent, hollow)
     f.tag[2]:SetPoint("LEFT", f.tag[1], "RIGHT")
     f.tag[3]:SetPoint("LEFT", f.tag[2], "RIGHT")
     f.price = W.Label(f, "small")
-    if W.Flat() then
-        f.price:SetFont(HH.MEDIA .. "Inter-Bold.ttf", 11, "")
-    end
-    f.price:SetTextColor(PRICE[1], PRICE[2], PRICE[3])
+    letter(f)
 
     local shade = layer(f, "portal-glow", SIZE * 1.5, "BACKGROUND", 2)
     shade:SetPoint("CENTER", 0, -2)
@@ -383,13 +389,16 @@ local function alone(to)
     return seconds and "On your own: " .. HH.Duration(seconds) .. "." or "No way there on your own."
 end
 
+local worldCards = W.Copies(function()
+    local made = createCard("HitchhikerMapCard", WorldMapFrame, alone)
+    made:SetFrameStrata("DIALOG")
+    made:SetClampedToScreen(true)
+    return made
+end)
+
 -- Stands the card beside marker `f`, on the side with more room.
 local function openCard(f, key)
-    if not worldCard then
-        worldCard = createCard("HitchhikerMapCard", WorldMapFrame, alone)
-        worldCard:SetFrameStrata("DIALOG")
-        worldCard:SetClampedToScreen(true)
-    end
+    worldCard = worldCard or worldCards()
     worldCard.stop, worldCard.key = f.stop, key
     local canvas = WorldMapFrame.ScrollContainer.Child
     local ratio = UIParent:GetEffectiveScale() / worldCard:GetEffectiveScale() -- from the marker's units to the card's
@@ -644,19 +653,22 @@ local flights -- M.FlightsFrom where you are: the flight point's name -> { secon
 local offers = {} -- TaxiButton's number -> { stop, index, name, fly (seconds, nil when you can't) }
 local closed -- you closed the card: it stays away until the next flight map
 
+local taxiCards = W.Copies(function()
+    local made = createCard("HitchhikerFlightCard", TaxiFrame, function()
+        return card.offer.fly and "Flying: " .. HH.Duration(card.offer.fly) .. "." or "You can't fly there."
+    end, function()
+        closed = true
+    end)
+    -- Wuber puts a card of its own at the top.
+    made:SetPoint("TOPLEFT", TaxiFrame, "TOPRIGHT", 8, E.API() and -140 or 0)
+    return made
+end)
+
 local function showCard(offer)
     if closed or not offer or offer.stop.busy then
         return
     end
-    if not card then
-        card = createCard("HitchhikerFlightCard", TaxiFrame, function()
-            return card.offer.fly and "Flying: " .. HH.Duration(card.offer.fly) .. "." or "You can't fly there."
-        end, function()
-            closed = true
-        end)
-        -- Wuber puts a card of its own at the top.
-        card:SetPoint("TOPLEFT", TaxiFrame, "TOPRIGHT", 8, E.API() and -140 or 0)
-    end
+    card = card or taxiCards()
     if not card.offer or card.offer.index ~= offer.index then
         card.key = nil -- another flight point: its best offer
     end
@@ -778,6 +790,22 @@ function HH.UpdateMaps()
 end
 
 HH.On("Duty", HH.UpdateMaps)
+
+-- Another look: the open cards are drawn again in it the next time they're asked for.
+HH.On("Theme", function()
+    for _, open in ipairs({ worldCard or false, card or false }) do
+        if open then
+            open:Hide()
+        end
+    end
+    worldCard, card = nil, nil
+    for _, pins in ipairs({ worldPins, taxiPins }) do
+        for _, f in ipairs(pins) do
+            letter(f)
+        end
+    end
+    HH.UpdateMaps()
+end)
 
 local events = CreateFrame("Frame")
 events:RegisterEvent("PLAYER_LOGIN")

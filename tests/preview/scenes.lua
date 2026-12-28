@@ -644,3 +644,133 @@ for _, theme in ipairs(THEMES) do
         end,
     })
 end
+
+---------------------------------------------------------------------------
+-- The tour, the earners, and changing looks
+---------------------------------------------------------------------------
+
+for _, theme in ipairs(THEMES) do
+    for i, name in ipairs({ "how", "sell", "look", "start" }) do
+        scene(theme .. "-welcome-" .. name, {
+            theme = theme,
+            dev = false,
+            setup = function(env)
+                env.setPlayer({ map = 1453, x = 0.42, y = 0.58, subZone = "Trade District" })
+                env.known[11416] = true
+                assert(env.HH.db.settings.welcomed == false, "a new player")
+                local before = _G.HitchhikerWindow -- another scene's
+                env.HH.Open(1)
+                local tour = _G.HitchhikerWelcome
+                assert(tour:IsShown() and _G.HitchhikerWindow == before, "the tour comes before the window")
+                for _ = 2, i do
+                    env.click(tour.next)
+                end
+                if i == 1 then
+                    env.click(env.findText(tour, "^Portal$").parent)
+                    env.click(env.findText(tour, "^4  Step in$").parent)
+                end
+                return tour
+            end,
+            advance = 3,
+        })
+    end
+
+    -- Every driver's gold, on the three services.
+    scene(theme .. "-earners", {
+        theme = theme,
+        setup = function(env)
+            local HH = env.HH
+            env.setPlayer({ map = 1453, x = 0.42, y = 0.58, subZone = "Trade District" })
+            _G.HitchhikerAPI.AddSource({ key = "Muber", name = "Muber", prefix = "MUBER", channels = { "MuberNet" },
+                read = function(text)
+                    return { { service = "portal", portals = { [1453] = 5000, [1455] = 6000 }, rated = tonumber(text) } }
+                end })
+            local function round(n)
+                for i, d in ipairs({ { "Gsquare Jr", 7500, 59, 4 }, { "Peegler Weegler", 11500, 214, 6 },
+                    { "Easybreezy Bcg", 15000, 8, 1 }, { "Vox Archen", 17000, 17, 2 }, { "Jackqss Imphugger", 20000, 91, 1 } }) do
+                    env.fire("CHAT_MSG_ADDON", "WUBER", table.concat({ "D", "1", "Gadgetzan", 1446, 510, 280, d[2], "",
+                        "open", 3, "4", "A", "2.9.14", "", "", "", "", "", "", "", "", "", 40, d[3] + d[4] * n }, "~"),
+                        "CHANNEL", d[1], "", 0, 8, "WuberLiftA")
+                end
+                env.fire("CHAT_MSG_ADDON", "MUBER", tostring(30 + 2 * n), "CHANNEL", "Coyote Kojo", "", 0, 8, "MuberNet")
+            end
+            for n = 0, 4 do
+                round(n)
+                HH.Worked(400, 9000, 1)
+                env.advance(400, 5)
+            end
+            HH.Toggle(1)
+            HH.Toggle(7)
+            local window = _G.HitchhikerWindow
+            assert(env.findText(window, "Peegler Weegler"), "listed")
+            assert(env.findText(window, "Coyote Kojo"), "with the plugged-in service's")
+            env.click(env.findText(window, "^Fastest$"))
+            return window
+        end,
+    })
+
+    -- From this look to each of the others with everything open, and back: the same place, words and ride, one of each
+    -- frame up, and in a fight only once it's over.
+    scene(theme .. "-switch", {
+        theme = theme,
+        setup = function(env)
+            base(env, theme)
+            local HH, T = env.HH, env.ns.Theme
+            openWindow(env, 1)
+            HH.GoTo("ironforge")
+            HH.db.settings.driving = true
+            for _, req in ipairs(HH.OpenRequests()) do -- a rider of yours, with room for the next one's request
+                if req.service == "ride" and not HH.Ride() then
+                    assert(HH.Offer(req.id))
+                    env.advance(3)
+                end
+            end
+            HH.ShowWaitingRequests()
+            local ride = HH.Ride()
+            for _, h in ipairs(HH.db.history) do
+                if h.state == "done" then
+                    HH.OpenReport(h)
+                    break
+                end
+            end
+            _G.HitchhikerRate.report.note:SetText("left me")
+            local NAMES = { "HitchhikerWindow", "HitchhikerCard", "HitchhikerRequest", "HitchhikerRate", "HitchhikerArrow" }
+            local first, seen = {}, {}
+            for _, name in ipairs(NAMES) do
+                first[name] = _G[name]
+                assert(_G[name]:IsShown(), name .. " to begin with")
+            end
+            local all = { unpack(T.ORDER) }
+            all[#all + 1] = theme
+            for _, key in ipairs(all) do
+                T.Pick(key)
+                env.advance(0.6)
+                assert(T.Current() == T.THEMES[key], "in " .. key)
+                for _, name in ipairs(NAMES) do
+                    seen[_G[name]] = name
+                    assert(_G[name]:IsShown(), name .. " still up in " .. key)
+                    for frame, was in pairs(seen) do
+                        assert(was ~= name or frame == _G[name] or not frame:IsShown(), name .. " twice in " .. key)
+                    end
+                end
+                assert(HH.Ride() == ride, "the same ride")
+                assert(env.findText(_G.HitchhikerWindow, "^Choose a ride"), "the same place in " .. key)
+                assert(_G.HitchhikerRate.report.note:GetText() == "left me", "what you typed in " .. key)
+            end
+            for _, name in ipairs(NAMES) do
+                assert(_G[name] == first[name], name .. " is used again")
+            end
+            local fighting = _G.InCombatLockdown
+            _G.InCombatLockdown = function() return true end
+            local other = theme == "classic" and "rideshare" or "classic"
+            T.Pick(other)
+            assert(T.Current() == T.THEMES[theme] and _G.HitchhikerCard:IsShown(), "waits for the fight")
+            HH.Toggle(4)
+            assert(env.findText(_G.HitchhikerWindow, "after the fight"), "and says so")
+            _G.InCombatLockdown = fighting
+            env.fire("PLAYER_REGEN_ENABLED")
+            assert(T.Current() == T.THEMES[other], "then changes")
+            return _G.HitchhikerWindow
+        end,
+    })
+end

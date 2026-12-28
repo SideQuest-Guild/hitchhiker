@@ -37,6 +37,9 @@ function D.Heard(sender, m, now, sample)
             foodPrice = m.foodPrice, cities = m.cities, conjures = m.conjures, pace = m.pace > 0 and m.pace or nil,
             at = m.at, trips = m.trips, heard = now, sample = sample,
         }
+        if not sample then
+            HH.Fire("OnDuty", sender, m, now)
+        end
     end
     HH.Fire("Duty")
 end

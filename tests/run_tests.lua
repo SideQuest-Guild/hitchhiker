@@ -319,6 +319,7 @@ assert(loadfile("Hitchhiker/Network.lua"))("Hitchhiker", ns)
 assert(loadfile("Hitchhiker/Directory.lua"))("Hitchhiker", ns)
 assert(loadfile("Hitchhiker/Ledger.lua"))("Hitchhiker", ns)
 assert(loadfile("Hitchhiker/Elsewhere.lua"))("Hitchhiker", ns)
+assert(loadfile("Hitchhiker/Earners.lua"))("Hitchhiker", ns)
 assert(loadfile("Hitchhiker/Booking.lua"))("Hitchhiker", ns)
 assert(loadfile("Hitchhiker/Comm.lua"))("Hitchhiker", ns)
 assert(loadfile("Hitchhiker/Cast.lua"))("Hitchhiker", ns)
@@ -2302,8 +2303,14 @@ test("Wuber's Warlocks are heard on its channel, and nothing is ever sent there"
     HH.AskDuty()
     advance(4)
     assert(HH.ListeningOn("Wuber"), "back when you look")
+    local isDev = HH.IsDev
+    HH.IsDev = function() return true end
     advance(1000)
-    eq(HH.ListeningOn("Wuber"), nil, "left after a while")
+    assert(HH.ListeningOn("Wuber"), "a developer's copy stays, for the Earners tab")
+    HH.IsDev = function() return false end
+    advance(100)
+    eq(HH.ListeningOn("Wuber"), nil, "anyone else's leaves after a while")
+    HH.IsDev = isDev
     for i = 13, 18 do
         channelIndexes["Mine" .. i] = i + 20
     end
@@ -3169,6 +3176,120 @@ test("what driving pays: by day, by the hour on duty, and the best hour once the
     clock = clock + 8 * 86400
     e = HH.Earnings()
     eq(e.today.gold .. "/" .. e.week.gold .. "/" .. e.all.gold, "0/0/14000", "last week's is history")
+    clock = 70000
+end)
+
+test("only someone new to Hitchhiker gets the tour", function()
+    freshDB()
+    eq(HH.db.settings.welcomed, false, "no saved data: new")
+    HitchhikerDB = { settings = { theme = "rideshare" } }
+    HH.InitDB()
+    eq(HH.db.settings.welcomed, true, "played before the tour existed")
+    HitchhikerDB = nil
+    HH.InitDB()
+    HH.InitDB()
+    eq(HH.db.settings.welcomed, false, "still new at the next login, until they've seen it")
+end)
+
+test("the developer's board: trips announced between two words, at the price asked, and the speed on duty", function()
+    BNGetInfo = function() return 1, "BadMessages#1130" end
+    local at = os.time({ year = 2026, month = 12, day = 20, hour = 14, min = 0 })
+    netLogin(at)
+    local Earners = ns.Earners
+    -- Wuber: price in the 7th field, trips in the 24th.
+    local function wuber(who, trips, price)
+        local f = { "D", "1", "Booty Bay", "1434", "500", "500", tostring(price or 6000), "", "open", "3", "4", "A",
+            "2.9.12", "", "", "", "", "", "", "", "", "", "40", trips and tostring(trips) or "" }
+        HH.CommHandlers.CHAT_MSG_ADDON("WUBER", table.concat(f, "~"), "CHANNEL", who, "", 0, 8, "WuberLiftA")
+    end
+    local function row(key, period)
+        for _, r in ipairs((Earners.Board(period or "today", false))) do
+            if r.key == key then
+                return r
+            end
+        end
+    end
+    wuber("Lyra-Lock", 100)
+    eq(row("Lyra-Lock"), nil, "the first word is only where the count starts")
+    clock = clock + 600
+    wuber("Lyra-Lock", 104, 9000)
+    local r = row("Lyra-Lock")
+    eq(r.trips .. " " .. r.gold, "4 24000", "at the price they had while they made them")
+    eq(r.rate, nil, "ten minutes says nothing about an hour")
+    clock = clock + 600
+    wuber("Lyra-Lock", 106, 9000)
+    r = row("Lyra-Lock")
+    eq(r.gold .. " " .. r.rate, "42000 126000", "42s in 20 minutes")
+
+    clock = clock + 5 * 3600
+    wuber("Lyra-Lock", 116, 9000)
+    r = row("Lyra-Lock")
+    eq(r.gold, 132000, "what they made while you weren't listening counts...")
+    eq(r.rate, 126000, "...but not toward the speed: nobody knows when")
+
+    clock = clock + 60
+    wuber("Lyra-Lock", 5000, 9000)
+    eq(row("Lyra-Lock").trips, 16, "nobody does 4,884 trips in a minute")
+    wuber("Lyra-Lock", 3, 9000)
+    wuber("Lyra-Lock", 4, 9000)
+    eq(row("Lyra-Lock").trips, 17, "a count that starts over is followed from there")
+    wuber("Mum-Word")
+    wuber("Mum-Word")
+    eq(row("Mum-Word"), nil, "no count, nothing to say")
+
+    -- A service that only says how many people rated someone: at least that many trips.
+    ns.Elsewhere.Reset()
+    _G.HitchhikerAPI.AddSource({ key = "Rated", name = "Rated", prefix = "RATED", channels = { "RatedNet" }, keep = 180,
+        read = function(text)
+            return { { service = "portal", portals = { [1453] = 5000, [1455] = 7000 }, rated = tonumber(text) },
+                { service = "food", price = 100, rated = tonumber(text) } }
+        end })
+    HH.CommHandlers.CHAT_MSG_ADDON("RATED", "10", "CHANNEL", "Mog-Mage", "", 0, 8, "RatedNet")
+    clock = clock + 120
+    HH.CommHandlers.CHAT_MSG_ADDON("RATED", "12", "CHANNEL", "Mog-Mage", "", 0, 8, "RatedNet")
+    r = row("Mog-Mage")
+    eq(r.trips .. " " .. tostring(r.least), "2 true", "counted once, though they sell two things")
+    eq(r.gold > 0 and r.from, "Rated")
+
+    -- Hitchhiker's own: what riders' copies saw paid comes before the asking price.
+    local function duty(trips)
+        local m = { kind = "H", id = "0", services = { portal = true }, faction = "A", level = 60, ahead = 0,
+            helpers = 0, portalPrice = 4000, summonPrice = 0, foodPrice = 0, cities = "ab", conjures = "00", pace = 0,
+            trips = trips, at = { map = 1453, x = 0.5, y = 0.5, text = "Stormwind City" } }
+        HH.CommHandlers.CHAT_MSG_ADDON(P.PREFIX, P.Encode(m), "CHANNEL", "Nyla-Swift")
+    end
+    duty(7)
+    clock = clock + 120
+    duty(8)
+    eq(row("Nyla-Swift").gold, 4000, "asked")
+    HH.CommHandlers.CHAT_MSG_ADDON(P.PREFIX, P.Encode({ kind = "V", id = "x1", who = "Nyla-Swift", role = "D",
+        stars = 5, report = 0, paid = 5500 }), "CHANNEL", "Rider-One")
+    clock = clock + 120
+    duty(9)
+    clock = clock + 120
+    duty(10)
+    eq(row("Nyla-Swift").gold, 4000 + 4000 + 5500, "then paid")
+
+    -- You, exactly.
+    HH.Worked(3600, 12345, 1)
+    r = row(HH.state.me)
+    eq(r.you and r.gold .. " " .. r.rate, "12345 12345")
+    local rows, sums = Earners.Board("today", true, "Hitchhiker")
+    eq(#rows .. " " .. sums.Hitchhiker.people .. " " .. sums.Wuber.trips, "2 2 17", "one service's people, all sums")
+    clock = clock + 2 * 86400
+    eq(row("Lyra-Lock"), nil, "not today's any more")
+    eq(row("Lyra-Lock", "week").trips .. " " .. row("Lyra-Lock", "all").trips, "17 17")
+
+    -- Nobody else's copy keeps any of it.
+    BNGetInfo = function() return 1, "Someone#1234" end
+    local isDev = HH.IsDev
+    HH.IsDev = function() return false end
+    HH.db.earners = nil
+    wuber("Lyra-Lock", 10)
+    duty(11)
+    eq(HH.db.earners, nil, "nothing recorded on an ordinary account")
+    eq(HH.Watching(), false)
+    HH.IsDev, BNGetInfo, playerAt = isDev, nil, nil
     clock = 70000
 end)
 

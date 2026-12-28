@@ -608,6 +608,7 @@ function W.Movable(frame, key, handle)
     end)
 end
 
+--- Puts `frame` where it was left, HitchhikerDB.settings[key], or at `default` (SetPoint's arguments).
 function W.Place(frame, key, default)
     local p = HH.db.settings[key]
     frame:ClearAllPoints()
@@ -618,9 +619,164 @@ function W.Place(frame, key, default)
     end
 end
 
+--- A frame that stays where you drag it (W.Movable, W.Place), and that SideQuestPlane can move too, as `id` and `label`
+-- with `opts` (its RegisterMover's). frame:Settle() does all of that again, for a copy that takes another's place.
+function W.Dock(frame, key, default, id, label, opts)
+    W.Movable(frame, key)
+    opts.visibleOnly = true
+    function opts.defaultPosition()
+        W.Place(frame, key, default)
+    end
+    function frame:Settle()
+        _G[self:GetName()] = self
+        opts.defaultPosition()
+        local plane = _G.SideQuestPlane
+        if plane and type(plane.RegisterMover) == "function" then
+            self.planeMover = plane.RegisterMover(id, label, self, opts)
+        end
+    end
+    frame:Settle()
+end
+
+--- A frame is drawn once, in the look it was made in, so there's one for each look it's needed in. Returns a function
+-- that gives the one for the look in use, made by `build` the first time.
+function W.Copies(build)
+    local made = {}
+    return function()
+        local look = theme()
+        made[look] = made[look] or build()
+        return made[look]
+    end
+end
+
+---------------------------------------------------------------------------
+-- Picking a look
+---------------------------------------------------------------------------
+
+-- A tiny Hitchhiker in look `th`, on `f`: where to, as many people as fit, and the big button.
+local function miniature(f, th)
+    local flat = th.flat
+    local radius = flat and 5 or 0
+    local function block(x, y, width, height, color, r, a)
+        local b = CreateFrame("Frame", nil, f)
+        b:SetPoint("TOPLEFT", x, -y)
+        b:SetPoint("RIGHT", f, "LEFT", x + width, 0)
+        b:SetHeight(height)
+        W.Fill(b, color, r or radius, "ARTWORK", 0):SetColor(color, a)
+    end
+    local width, tall = f:GetSize()
+    local quiet = flat and th.muted or { 0.75, 0.75, 0.75 }
+    if not flat then
+        block(1, 1, width - 2, 12, { 0.22, 0.2, 0.17 }, 0)
+        block(width / 2 - 18, 5, 36, 4, th.title, 0)
+    end
+    local top = flat and 9 or 19
+    block(9, top, width - 18, 14, flat and th.input or { 0.14, 0.13, 0.12 })
+    block(15, top + 5, 34, 4, th.text, 0, 0.9)
+    for i = 0, math.floor((tall - top - 51) / 13) - 1 do
+        local y = top + 21 + i * 13
+        block(9, y, 8, 8, i % 3 == 0 and th.summon or th.portal, 4)
+        block(22, y + 2, 40 - i % 4 * 8, 4, quiet, 0, 0.8)
+        block(width - 27, y + 2, 18, 4, flat and th.text or th.title, 0)
+    end
+    block(9, tall - 24, width - 18, 15, flat and th.primary.bg or { 0.5, 0.07, 0.05 })
+    block(width / 2 - 14, tall - 18.5, 28, 4, flat and th.primary.fg or th.title, 0)
+end
+
+--- The looks side by side, each drawn as itself, `width` wide and `tall` (94) without their names: click one to wear
+-- it. :Update() marks the one picked.
+function W.Looks(parent, width, tall)
+    local th, gap = theme(), 12
+    tall = tall or 94
+    local f = CreateFrame("Frame", nil, parent)
+    local wide = (width - gap * (#T.ORDER - 1)) / #T.ORDER
+    f:SetSize(width, tall + 26)
+    f.tiles = {}
+    for i, key in ipairs(T.ORDER) do
+        local look = T.THEMES[key]
+        local t = CreateFrame("Button", nil, f)
+        t:SetSize(wide, tall + 26)
+        t:SetPoint("TOPLEFT", (i - 1) * (wide + gap), 0)
+        t.key = key
+        t.edge = W.Fill(t, th.track, 0, "BACKGROUND", 0)
+        t.edge.bands[1]:ClearAllPoints()
+        t.edge.bands[1]:SetPoint("TOPLEFT")
+        t.edge.bands[1]:SetPoint("BOTTOMRIGHT", 0, 26)
+        local face = CreateFrame("Frame", nil, t)
+        face:SetPoint("TOPLEFT", 2, -2)
+        face:SetSize(wide - 4, tall - 4)
+        W.Fill(face, look.flat and look.bg or { 0.08, 0.075, 0.07 }, 0, "BACKGROUND", 0)
+        miniature(face, look)
+        t.name = W.Label(t, "small", "CENTER")
+        t.name:SetPoint("BOTTOM", 0, 3)
+        t:SetScript("OnClick", function()
+            T.Pick(key)
+        end)
+        t:SetScript("OnEnter", function(self)
+            self.over = true
+            f:Update()
+        end)
+        t:SetScript("OnLeave", function(self)
+            self.over = false
+            f:Update()
+        end)
+        f.tiles[i] = t
+    end
+    function f:Update()
+        for _, t in ipairs(self.tiles) do
+            local on = t.key == HH.db.settings.theme
+            local c = on and th.accent or t.over and th.muted or th.track
+            t.edge:SetColor(c)
+            local name = T.THEMES[t.key].name
+            t.name:SetText(on and T.Waiting() and name .. ", after the fight" or name)
+            t.name:SetTextColor(unpack(on and th.text or th.muted))
+        end
+    end
+    f:Update()
+    return f
+end
+
+--- A row of buttons of which one is picked: `options` are { value, words }, `width` each. `pick(value)` runs on a
+-- click; :SetPicked(value) shows it.
+function W.Choice(parent, options, width, pick)
+    local f = CreateFrame("Frame", nil, parent)
+    f.buttons = {}
+    for i, option in ipairs(options) do
+        local b = W.Button(f, option[2], width, function()
+            pick(option[1])
+        end)
+        b:SetPoint("LEFT", (i - 1) * (width + 4), 0)
+        f.buttons[i] = b
+    end
+    f:SetSize(#options * (width + 4) - 4, f.buttons[1]:GetHeight())
+    function f:SetPicked(value)
+        for i, b in ipairs(self.buttons) do
+            local on = options[i][1] == value
+            if b.style then
+                W.Restyle(b, on and "primary" or "secondary")
+            elseif on then
+                b:LockHighlight()
+            else
+                b:UnlockHighlight()
+            end
+        end
+    end
+    return f
+end
+
 ---------------------------------------------------------------------------
 -- Windows and tabs
 ---------------------------------------------------------------------------
+
+--- Escape closes the frame called `name`.
+function W.Closable(name)
+    for _, other in ipairs(UISpecialFrames) do
+        if other == name then
+            return
+        end
+    end
+    table.insert(UISpecialFrames, name)
+end
 
 --- A window: the game's portrait frame (classic) or a rounded sheet with a header and close button (flat).
 -- Returns it with .content (the area to build in) and .status (a line along the bottom).
@@ -681,12 +837,12 @@ function W.Window(name, title, width, height)
     w:SetToplevel(true)
     w:EnableMouse(true)
     w:Hide()
-    table.insert(UISpecialFrames, name)
+    W.Closable(name)
     return w
 end
 
 local NAV = { Ride = "ride", Drive = "wheel", History = "place-recent", Settings = "sliders", Debug = "terminal",
-    Admin = "shield" }
+    Admin = "shield", Earners = "coins" }
 
 --- Tabs for window `w`: a bar of icons along the bottom (flat) or the game's own tabs there (classic). `onSelect(i)`
 -- runs on a click. Returns a function that shows tab i as picked, and the tab buttons.
