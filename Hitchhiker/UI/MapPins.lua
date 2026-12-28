@@ -461,6 +461,21 @@ local function join(other, stop)
     return other
 end
 
+-- Puts `stop` in `places` ({ x, y, stop }) at `x`, `y`, or with one that's already almost there.
+local function gather(places, stop, x, y)
+    for _, p in ipairs(places) do
+        if (p.x - x) ^ 2 + (p.y - y) ^ 2 < TOGETHER ^ 2 then
+            p.stop = join(p.stop, stop)
+            return
+        end
+    end
+    places[#places + 1] = { x = x, y = y, stop = stop }
+end
+
+--- The markers, for the Ride tab's map (PickMap.lua).
+ns.Pins = { New = createPin, Show = showPin, Settle = settle, Gather = gather, Tip = peopleLines, Goal = goal,
+    Letter = letter }
+
 local function updateWorld()
     if not (world and WorldMapFrame:IsShown()) then
         return
@@ -477,16 +492,7 @@ local function updateWorld()
         for _, stop in ipairs(E.Stops(HH.Here())) do
             local x, y = HH.OnMap(stop.to, mapID)
             if x then
-                x, y = x * w / scale, -y * h / scale
-                local near
-                for _, p in ipairs(places) do
-                    near = near or (p.x - x) ^ 2 + (p.y - y) ^ 2 < TOGETHER ^ 2 and p or nil
-                end
-                if near then
-                    near.stop = join(near.stop, stop)
-                else
-                    places[#places + 1] = { x = x, y = y, stop = stop }
-                end
+                gather(places, stop, x * w / scale, -y * h / scale)
             end
         end
         for i, at in ipairs(places) do

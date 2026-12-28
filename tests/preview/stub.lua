@@ -1155,6 +1155,9 @@ function _G.GetUnitSpeed() return 0, 7, 0, 0 end
 function _G.IsMounted() return false end
 function _G.IsFlying() return false end
 function _G.IsFlyableArea() return false end
+local cursorX, cursorY = 0, 0
+function _G.GetCursorPosition() return cursorX, cursorY end
+function Stub.SetCursor(x, y) cursorX, cursorY = x, y end
 function _G.GetPlayerFacing() return 0 end
 _G.C_PartyInfo = { InviteUnit = function() end, LeaveParty = function() end }
 _G.C_SpellBook = { IsSpellKnown = function(id) return known[id] == true end }
@@ -1225,6 +1228,13 @@ _G.C_Map = {
     GetMapInfo = mapInfo,
     GetMapInfoAtPosition = function(mapID, u, v)
         local c, best = WORLD[mapID], nil
+        if mapID == 947 then
+            for id, m in pairs(WORLD) do
+                local a = m.type == 2 and AZEROTH[m.continent]
+                if a and u >= a[1] and u <= a[3] and v >= a[2] and v <= a[4] then return mapInfo(id) end
+            end
+            return mapInfo(947)
+        end
         local x, y = c.north - v * (c.north - c.south), c.west - u * (c.west - c.east)
         for id, m in pairs(WORLD) do
             if m.type == 3 and m.continent == c.continent and x <= m.north and x >= m.south and y <= m.west
@@ -1276,6 +1286,11 @@ _G.C_Map = {
     SetUserWaypoint = function(point) player.waypoint = point end,
     CanSetUserWaypointOnMap = function() return true end,
 }
+-- A made-up explored part in every zone, so the preview draws the overlay's path too.
+_G.C_MapExplorationInfo = { GetExploredMapTextures = function(mapID)
+    return WORLD[mapID].type == 3 and { { textureWidth = 300, textureHeight = 200, offsetX = 350, offsetY = 200,
+        fileDataIDs = { "explored-1", "explored-2" } } } or nil
+end }
 _G.C_SuperTrack = { SetSuperTrackedUserWaypoint = function() end }
 _G.C_TaxiMap = {
     GetTaxiNodesForMap = function(mapID)

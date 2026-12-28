@@ -43,6 +43,7 @@ UI\Card.lua
 UI\Nav.lua
 UI\RouteMap.lua
 UI\MapPins.lua
+UI\PickMap.lua
 UI\Rate.lua
 UI\Window.lua
 UI\Welcome.lua

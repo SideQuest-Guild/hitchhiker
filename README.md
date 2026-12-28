@@ -24,7 +24,8 @@ shows it again.
 
 1. Open the window (`/hh`, the minimap button, or the addon list on the minimap) on the **Ride** tab.
 2. **Where to?** Type a city, a zone, a flight point or a dungeon and pick it from the list (Up, Down and Enter
-   work), or ctrl-click the world map and press **Map pin**. Or `/hh to Booty Bay`.
+   work), or press **Map view** and click it on a map (see below). Or `/hh to Booty Bay`. A pin you've put on the game's
+   world map is the first thing the box offers.
 3. **Choose a ride.** The map shows your way there, and under it is everyone who can take you, cheapest first: what they
    ask, how long they usually take, how many trips they've done, whether they still need helpers, and how many are
    waiting. Under those: asking everyone on Hitchhiker for a ride, a portal or a summon, and **On your own**, the
@@ -41,6 +42,14 @@ another, or to call a map pin something of your own ("the bank").
 Not sure where to go? Before you pick a place, the Ride tab lists everywhere someone can take you this minute, by
 continent, then the cities, then the zones from A to Z, with the best price. The four buttons above it narrow it to
 **Summons**, **Portals**, **Food** or **Rides**. Point at a row for more, click it to see who goes there.
+
+### The map view
+
+**Map view**, beside the box, shows the same people on a map in Hitchhiker's own window, and **List view** brings the
+list back. It starts on your continent, with a marker and the best price at every place someone can take you now. Click a
+marker to see your ways there. Click a zone (or turn the mouse wheel) to look closer: there you also see its flight
+points and dungeons, and a click on any spot makes that where you're going. Right-click steps back, up to all of Azeroth.
+**Summons** and **Portals** narrow the markers, and Hitchhiker remembers which view you like.
 
 ### On the maps
 

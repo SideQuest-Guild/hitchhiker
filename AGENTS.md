@@ -28,7 +28,7 @@ ImageMagick's own SVG renderer drops gradients and dashed strokes.
     `Theme.lua` the looks (Classic, Rideshare, Rideshare dark), `Widgets.lua` every builder in the theme in
     use, `Popup.lua` the driver's request card, `Stage.lua` the moving route that curls into a portal, `Card.lua` the
     ride cards (with the secure Follow and Cast button),
-    `Nav.lua` the arrow for drivers and trips on your own (`HH.Travel`) and the world-map overlay, `RouteMap.lua` a trip on the
+    `Nav.lua` the arrow for drivers and trips on your own (`HH.Travel`) and the world-map overlay, `PickMap.lua` the Ride tab's map view, `RouteMap.lua` map art and a trip on the
     game's own map art (Choose a ride), `Rate.lua` rating/report/log, `Window.lua` the tabs
     and slash commands, `Welcome.lua` the tour for new players, `Minimap.lua` the LibDBIcon button.
   - `Media/`: `icon.tga`/`icon-square.tga` (the route tile), shapes for the flat themes (`circle`, `ring`,
@@ -64,6 +64,9 @@ ImageMagick's own SVG renderer drops gradients and dashed strokes.
   its history, people, blocks and votes are written straight to the saved data. Sample rides are test rides
   marked `sample`, so they're never shared, answered for, asked about or banned; Clear removes every trace by
   name. A test checks no sample name ever reaches `SendAddonMessage`.
+
+- A frame that isn't placed yet has no size of its own in the client (the fake one says otherwise): while a window is
+  being built, count sizes from `size()`, never `GetHeight` of something held by its anchors.
 
 ## The Earners tab
 - Developer accounts only (`HH.IsDev`), and only from what drivers announce to everyone: trips done, and the price asked.
@@ -164,6 +167,8 @@ addon (checked 2026-11-16 against `Ketho/BlizzardInterfaceResources` and `Gethe/
 - Trial accounts can't send addon messages.
 
 ## Not yet checked in game
+- The map view's zone art: that `C_MapExplorationInfo.GetExploredMapTextures` answers for a zone you're not in, and that its
+  pieces line up. Without it a zone shows as plain paper.
 - Portals and summons end to end with real players: that `/target [@party1]` then `/cast Ritual of Summoning` from the
   card's button summons the rider, that the cast events carry spell IDs we may read, and that landing is noticed.
 - Which way messages for everyone go on live (the Debug tab says "mute: whispering" when the channel is), and that

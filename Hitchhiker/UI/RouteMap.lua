@@ -7,6 +7,7 @@ local _, ns = ...
 local HH, W = ns.HH, ns.W
 
 local WIDTH, HEIGHT, TILE, ACROSS = 1002, 668, 256, 4 -- how the client cuts a map's art
+W.MAP_WIDTH, W.MAP_HEIGHT = WIDTH, HEIGHT
 local STEPS = 18 -- pieces the route is drawn in
 local BEND = 0.16 -- how far it bows, as a part of its length
 local CLOSE = 1.9 -- the most it zooms in
@@ -30,7 +31,8 @@ local function fit(from, to, map, width, height)
     return math.min((width - 190) / math.max(wide, 1), (height - 70) / math.max(tall, 1), CLOSE), ax, ay, bx, by
 end
 
-local function chip(parent)
+--- A small label to lay on a map, and to click: c:Set(text).
+function W.Chip(parent)
     local flat, th = W.Flat(), W.Theme()
     local c = CreateFrame("Button", nil, parent)
     c:SetHeight(26)
@@ -48,6 +50,94 @@ local function chip(parent)
     return c
 end
 
+-- How wide the file behind a piece of an overlay `size` across is: a power of two.
+local function fileSize(size)
+    local n = 16
+    while n < size do
+        n = n * 2
+    end
+    return n
+end
+
+--- The game's art of a map on frame `view`, toned to the look in use: art:Draw(map, scale, left, up) puts it there,
+-- that far in and with that much of it past the top left corner. False when the game has none. A zone is plain paper
+-- with the parts you've explored laid over it. `bright`: in its own colours, to find your way on.
+function W.MapArt(view, bright)
+    local flat, th = W.Flat() and not bright, W.Theme()
+    local art, tiles, explored = {}, {}, {}
+    local paper = flat and th.bg or { 0, 0, 0 }
+    local function piece(sub)
+        local t = view:CreateTexture(nil, "BACKGROUND", nil, sub)
+        t:SetDesaturated(flat)
+        return t
+    end
+    local function tone(t)
+        if flat then
+            local shade = th.bg[1] < 0.5 and 0.42 or 1
+            t:SetVertexColor(shade, shade, shade * 1.06)
+        end
+    end
+    for i = 1, 12 do
+        tiles[i] = piece(0)
+    end
+    local sea = view:CreateTexture(nil, "BACKGROUND", nil, -1) -- past the map's edge
+    sea:SetAllPoints()
+    sea:SetColorTexture(0.09, 0.09, 0.1)
+    if flat and th.bg[1] > 0.5 then
+        sea:SetColorTexture(0.62, 0.62, 0.62)
+    end
+    local veil = view:CreateTexture(nil, "BACKGROUND", nil, 3)
+    veil:SetAllPoints()
+    veil:SetColorTexture(paper[1], paper[2], paper[3], flat and (paper[1] > 0.5 and 0.5 or 0.25) or 0.1)
+
+    -- What you've explored of `map`: pictures of their own, cut in tiles like the map, the last of a row or column
+    -- in a file no bigger than it needs.
+    local function reveal(map, scale, left, up)
+        local n = 0
+        local ok, parts = pcall(function()
+            return C_MapExplorationInfo.GetExploredMapTextures(map)
+        end)
+        for _, part in ipairs(ok and type(parts) == "table" and parts or {}) do
+            local across = math.ceil(part.textureWidth / TILE)
+            for i, file in ipairs(part.isShownByMouseOver and {} or part.fileDataIDs) do
+                local column, row = (i - 1) % across, math.floor((i - 1) / across)
+                local w = math.min(TILE, part.textureWidth - column * TILE)
+                local h = math.min(TILE, part.textureHeight - row * TILE)
+                n = n + 1
+                local t = explored[n] or piece(1)
+                explored[n] = t
+                t:SetTexture(file)
+                tone(t)
+                t:SetTexCoord(0, w / fileSize(w), 0, h / fileSize(h))
+                t:SetSize(w * scale, h * scale)
+                t:SetPoint("TOPLEFT", (part.offsetX + column * TILE) * scale - left,
+                    -((part.offsetY + row * TILE) * scale - up))
+                t:Show()
+            end
+        end
+        for i = n + 1, #explored do
+            explored[i]:Hide()
+        end
+    end
+
+    function art:Draw(map, scale, left, up)
+        local ok, files = pcall(C_Map.GetMapArtLayerTextures, map or 0, 1)
+        if not (ok and type(files) == "table" and files[12]) then
+            return false
+        end
+        for i, t in ipairs(tiles) do
+            local column, row = (i - 1) % ACROSS, math.floor((i - 1) / ACROSS)
+            t:SetTexture(files[i])
+            tone(t)
+            t:SetSize(TILE * scale, TILE * scale)
+            t:SetPoint("TOPLEFT", column * TILE * scale - left, -(row * TILE * scale - up))
+        end
+        reveal(map, scale, left, up)
+        return true
+    end
+    return art
+end
+
 --- A map `width` by `height`. f:SetTrip(from, to) shows the two places on it, and says whether it could. f.goal is the
 -- button with the destination's name.
 function W.Map(parent, width, height)
@@ -57,24 +147,8 @@ function W.Map(parent, width, height)
     local view = CreateFrame("Frame", nil, f)
     view:SetSize(width, height)
     f:SetScrollChild(view)
-    local tiles, ink, paper = {}, flat and th.text or th.title, flat and th.bg or { 0, 0, 0 }
-    for i = 1, 12 do
-        tiles[i] = view:CreateTexture(nil, "BACKGROUND")
-        if flat then
-            local shade = th.bg[1] < 0.5 and 0.42 or 1
-            tiles[i]:SetDesaturated(true)
-            tiles[i]:SetVertexColor(shade, shade, shade * 1.06)
-        end
-    end
-    local sea = view:CreateTexture(nil, "BACKGROUND", nil, -1) -- past the map's edge
-    sea:SetAllPoints()
-    sea:SetColorTexture(0.09, 0.09, 0.1)
-    if flat and th.bg[1] > 0.5 then
-        sea:SetColorTexture(0.62, 0.62, 0.62)
-    end
-    local veil = view:CreateTexture(nil, "BACKGROUND", nil, 1)
-    veil:SetAllPoints()
-    veil:SetColorTexture(paper[1], paper[2], paper[3], flat and (paper[1] > 0.5 and 0.5 or 0.25) or 0.1)
+    local ink, paper = flat and th.text or th.title, flat and th.bg or { 0, 0, 0 }
+    local art = W.MapArt(view)
 
     local top = CreateFrame("Frame", nil, view)
     top:SetAllPoints()
@@ -100,7 +174,7 @@ function W.Map(parent, width, height)
         return rim
     end
     local dot, square = spot("dot", 14), spot("square", 14)
-    local a, b = chip(top), chip(top)
+    local a, b = W.Chip(top), W.Chip(top)
     f.goal = b -- for a click on it
 
     -- Puts chip `c` beside the spot at `x`, `y`, away from the other one at `x2` and inside the map.
@@ -122,8 +196,7 @@ function W.Map(parent, width, height)
         if not scale or scale < cover then -- too far apart for the continent's map
             map, scale, ax, ay, bx, by = above, fit(from, to, above, width, height)
         end
-        local ok, art = pcall(C_Map.GetMapArtLayerTextures, map or 0, 1)
-        if not (scale and ok and type(art) == "table" and art[12]) then
+        if not scale then
             return false
         end
         -- In the middle, but not past the map's edge where there's more of it than fits.
@@ -133,15 +206,8 @@ function W.Map(parent, width, height)
         end
         local left = shift((ax + bx) / 2, WIDTH, width)
         local up = shift((ay + by) / 2, HEIGHT, height - 14) -- a sheet covers the last of it
-        for i, t in ipairs(tiles) do
-            local column, row = (i - 1) % ACROSS, math.floor((i - 1) / ACROSS)
-            t:SetTexture(art[i])
-            if flat then
-                local shade = th.bg[1] < 0.5 and 0.42 or 1
-                t:SetVertexColor(shade, shade, shade * 1.06)
-            end
-            t:SetSize(TILE * scale, TILE * scale)
-            t:SetPoint("TOPLEFT", column * TILE * scale - left, -(row * TILE * scale - up))
+        if not art:Draw(map, scale, left, up) then
+            return false
         end
         local x1, y1 = ax * WIDTH * scale - left, ay * HEIGHT * scale - up
         local x2, y2 = bx * WIDTH * scale - left, by * HEIGHT * scale - up

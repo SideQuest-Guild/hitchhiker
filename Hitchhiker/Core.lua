@@ -286,6 +286,7 @@ HH.DEFAULTS = {
     minFare = 0, -- copper: hide rides that pay less
     motion = true, -- the ride card's moving route and portal (UI/Stage.lua)
     theme = "classic", -- Theme.lua
+    mapView = false, -- the Ride tab shows who can take you where on a map instead of in a list (UI/PickMap.lua)
     watch = true, -- on developer accounts only: always listen, for the Earners tab (Earners.lua)
     debug = true, -- developer mode, on developer accounts only (HH.IsDev)
     navigate = true, -- driving: an arrow and map line to the pickup, then the destination (UI/Nav.lua)

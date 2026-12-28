@@ -507,6 +507,15 @@ local function makeEnv(client, ns)
         click = function(frame, ...) frame:SimClick(...) end,
         setPlayer = client.SetPlayer,
         advance = client.Advance,
+        -- Points at `x`, `y` (0 to 1 across and down) of a Ride tab map's art.
+        point = function(map, x, y)
+            local w, h = map.view:GetSize()
+            local scale = math.min(w / 1002, h / 668)
+            local k = map.view:GetEffectiveScale()
+            Stub.SetCursor((map.view:GetLeft() + (w - 1002 * scale) / 2 + x * 1002 * scale) * k,
+                (map.view:GetTop() - (h - 668 * scale) / 2 - y * 668 * scale) * k)
+            map.view.__hovered = true
+        end,
         known = client.known,
         items = client.items,
         party = client.SetParty,

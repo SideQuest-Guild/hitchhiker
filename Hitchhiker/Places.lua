@@ -90,6 +90,15 @@ local function all()
     return index or {}
 end
 
+--- Every place of the kinds that are keys of `kinds` ("flight", "dungeon", ...): { { place, kind } }.
+function L.Named(kinds)
+    local out = {}
+    for _, found in ipairs(all()) do
+        out[#out + 1] = kinds[found.kind] and found or nil
+    end
+    return out
+end
+
 --- A flight point is placed on its continent's map, where a thousandth is some 35 yards. The same spot on its own
 -- zone's map, when the game will say, so what goes on the wire is exact.
 function L.Exact(place)

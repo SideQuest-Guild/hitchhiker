@@ -15,7 +15,7 @@ local client = {
     "StaticPopup_Show", "C_ChatInfo", "C_Timer", "C_Map", "C_TradeInfo", "C_PartyInfo", "ChatFrameUtil",
     "UiMapPoint", "C_NameUtil", "Enum", "TradeFrame", "UIParent", "NUM_CHAT_WINDOWS", "UNKNOWNOBJECT",
     "ERR_TRADE_COMPLETE", "SOUNDKIT", "ACCEPT", "DECLINE", "date", "wipe", "geterrorhandler", "C_SuperTrack",
-    "YES", "NO", "CLOSE", "UIErrorsFrame", "GameTooltip",
+    "YES", "NO", "CLOSE", "UIErrorsFrame", "GameTooltip", "GetCursorPosition", "C_MapExplorationInfo", -- the Ride tab's map
     "BNGetInfo", "C_UI", "CreateFont", "Mixin", "BackdropTemplateMixin", "LibStub", "GetTime", -- dev mode, themes
     "CreateVector2D", "C_SpellBook", "C_MountJournal", "IsFlyableArea", "GetUnitSpeed", "IsMounted", "IsFlying",
     "Polestar", -- travel estimates (Travel.lua; Polestar is optional)

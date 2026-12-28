@@ -41,6 +41,11 @@ local function contentWidth()
     return (size()) - 40
 end
 
+-- As W.Window leaves it. Counted, not asked: a frame that isn't placed yet has no height.
+local function contentHeight()
+    return select(2, size()) - (W.Flat() and 62 + 74 or 66 + 34)
+end
+
 ---------------------------------------------------------------------------
 -- Ride tab: where to
 ---------------------------------------------------------------------------
@@ -563,7 +568,20 @@ local function showPerson(page, r, row)
     end
 end
 
+-- The markers for what's picked: a summon, a portal, or both.
+local function showMap(page, here)
+    local stops = {}
+    for _, stop in ipairs(here.map and E.Stops(here) or {}) do
+        stops[#stops + 1] = (filter == nil or stop.services[filter]) and stop or nil
+    end
+    page.map:Update(here, stops)
+end
+
 local function showLeaving(page, here)
+    local onMap = HH.db.settings.mapView and filter ~= "food"
+    page.view:SetText(onMap and "List view" or "Map view")
+    page.map:SetShown(onMap)
+    page.leaving.scroll:SetShown(not onMap)
     local everyone = here.map and E.People(here) or {}
     local counts, by = {}, { food = {}, ride = {}, summon = {} }
     for _, row in ipairs(everyone) do
@@ -577,6 +595,10 @@ local function showLeaving(page, here)
         t:SetPicked(t.service == filter)
         t.count:SetText(n > 0 and n or "")
         t:SetAlpha((n > 0 or t.service == filter) and 1 or 0.55) -- nobody there: it still opens, and says why
+    end
+    if onMap then
+        showMap(page, here)
+        return
     end
 
     for _, pool in pairs(page.listed) do
@@ -966,15 +988,14 @@ local function buildRide(page)
         page.to.hint:SetFontObject(T.Font("heading"))
         page.to:SetFontObject(T.Font("heading"))
     end
-    local pin = W.Button(box, "Map pin", 96, function()
-        local p = HH.Pin()
-        if not p then
-            W.Result(false, "Ctrl-click the world map where you're going to place a pin first.")
-            return
+    page.view = W.Button(box, "", 96, function()
+        HH.db.settings.mapView = not HH.db.settings.mapView
+        if filter == "food" then
+            filter = nil -- it comes to you: nothing to show on a map
         end
-        setDest(page, p)
+        updaters.Ride(page)
     end, "raised")
-    pin:SetPoint("RIGHT", flat and -9 or -10, 0)
+    page.view:SetPoint("RIGHT", flat and -9 or -10, 0)
     page.pickup = W.Label(page, "muted")
     page.pickup:SetPoint("TOPLEFT", box, "BOTTOMLEFT", flat and 18 or 4, -8)
     page.pickup:SetPoint("RIGHT", page, "RIGHT", 0, 0)
@@ -1000,8 +1021,15 @@ local function buildRide(page)
     end
     local scroll
     scroll, page.leaving.list = W.Scroll(page.leaving, width - (flat and 0 or 26))
-    scroll:SetPoint("TOPLEFT", 0, -tall - (flat and 16 or 10))
+    local under = tall + (flat and 16 or 10)
+    scroll:SetPoint("TOPLEFT", 0, -under)
     scroll:SetPoint("BOTTOMRIGHT", flat and 0 or -26, 0)
+    page.leaving.scroll = scroll
+    -- The same on a map, as big as the page leaves room for.
+    page.map = W.PickMap(page.leaving, width, contentHeight() - top - under, function(...)
+        setDest(page, ...)
+    end)
+    page.map:SetPoint("TOPLEFT", 0, -under)
     page.leaving.empty = W.Label(page.leaving.list, "muted")
     page.leaving.empty:SetWidth(width - 30)
 
@@ -2180,6 +2208,9 @@ HH.On("Theme", function()
     local ride = pages[1]
     ride.to:SetText(was.to:GetText())
     ride.list.named = was.list.named
+    if was.map.map then
+        ride.map:Open(was.map.map)
+    end
     ride.list:Hide()
     ride.trip.fare:SetText(was.trip.fare:GetText())
     ride.order.fare:SetText(was.order.fare:GetText())

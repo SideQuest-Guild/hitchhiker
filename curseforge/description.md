@@ -50,7 +50,7 @@ It lists Hitchhiker players, **Wuber's Warlocks and Wuber Eats Mages**, and Mage
 ## Getting somewhere
 
 1. Open Hitchhiker (`/hh` or the minimap button) on the **Ride** tab.
-2. **Where to?** Type a place and pick it, or put a pin on the world map and press **Map pin**.
+2. **Where to?** Type a place and pick it, or press **Map view** and click it on the map.
 3. **Choose a ride:** someone who's there now, or everyone on Hitchhiker at a price you name.
 4. Press the big button: **Book** or **Request**. A request stays up for 10 minutes, and Wuber's sellers are asked for you, up to your limit (5g unless you change it on the Settings tab).
 

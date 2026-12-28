@@ -774,3 +774,123 @@ for _, theme in ipairs(THEMES) do
         end,
     })
 end
+
+---------------------------------------------------------------------------
+-- The Ride tab's map view
+---------------------------------------------------------------------------
+
+for _, theme in ipairs(THEMES) do
+    local function press(env, window, pattern) -- the button itself, or its label
+        local found = env.findText(window, pattern)
+        env.click(found.kind == "Button" and found or found.parent)
+    end
+    local function mapView(env)
+        base(env, theme)
+        local window = openWindow(env, 1)
+        press(env, window, "^Map view$")
+        local map
+        for _, f in ipairs({ window.content:GetChildren() }) do
+            map = map or f.map
+        end
+        assert(map and map:IsVisible() and map.map == 1415, "your continent")
+        assert(env.findText(window, "^List view$") and not env.findText(window, "^Cities$"), "instead of the list")
+        return window, map
+    end
+    -- On the continent: a marker, then a zone, then a spot in it, then back out as far as it goes.
+    scene(theme .. "-pick-map", {
+        theme = theme,
+        setup = function(env)
+            local window, map = mapView(env)
+            local shown = 0
+            for _, pin in ipairs(map.pins) do
+                shown = shown + (pin:IsShown() and 1 or 0)
+            end
+            assert(shown > 0, "markers")
+            env.point(map, 0.44, 0.66)
+            env.advance(0.2)
+            return window
+        end,
+    })
+    scene(theme .. "-pick-zone", {
+        theme = theme,
+        setup = function(env)
+            local window, map = mapView(env)
+            -- Westfall's middle, on the continent.
+            local x, y = env.HH.OnMap({ map = 1436, x = 0.5, y = 0.5 }, 1415)
+            env.point(map, x, y)
+            env.advance(0.2)
+            assert(env.findText(window, "^Westfall$"), "its name under the cursor")
+            env.click(map.view, "LeftButton")
+            assert(map.map == 1436, "looked closer")
+            assert(map.spots[1]:IsShown(), "with its flight point")
+            env.point(map, 0.3, 0.4)
+            env.advance(0.2)
+            assert(env.findText(window, "^Go to Westfall %(30, 40%)$"), "and where a click goes")
+            return window
+        end,
+    })
+    scene(theme .. "-pick-spot", {
+        theme = theme,
+        setup = function(env)
+            local window, map = mapView(env)
+            assert(map:Open(1436))
+            env.point(map, 0.3, 0.4)
+            env.click(map.view, "LeftButton")
+            assert(env.findText(window, "^Choose a ride") and env.findText(window, "Westfall %(30, 40%)"), "your ways there")
+            -- Back to the map, on the same zone, and out of it: the continent, Azeroth, and no further.
+            for _, f in ipairs({ window.content:GetChildren() }) do
+                if f.trip then
+                    env.click(f.trip.back)
+                end
+            end
+            assert(map:IsVisible() and map.map == 1436, "the same map again")
+            env.click(map.spots[1])
+            assert(env.findText(window, "^Choose a ride") and env.findText(window, "Sentinel Hill"), "a flight point by name")
+            env.HH.GoTo("ironforge")
+            for _, f in ipairs({ window.content:GetChildren() }) do
+                if f.trip then
+                    env.click(f.trip.back)
+                end
+            end
+            env.click(map.view, "RightButton")
+            assert(map.map == 1415)
+            env.click(map.back)
+            assert(map.map == 947, "all of Azeroth")
+            assert(not map:Out() and map.map == 947, "the top")
+            env.point(map, 0.2, 0.5)
+            env.click(map.view, "LeftButton")
+            assert(map.map == 1414, "the other continent")
+            env.click(map.near)
+            assert(map.map == 1453, "where you are")
+            -- A marker goes to its trip; the look changes with the map as it was; food has nothing to show on it.
+            assert(map:Open(1415))
+            for _, pin in ipairs(map.pins) do
+                if pin:IsShown() and not pin.stop.places then
+                    env.click(pin, "LeftButton")
+                    break
+                end
+            end
+            assert(env.findText(window, "^Choose a ride"), "a marker's trip")
+            env.HH.Toggle(1)
+            for _, f in ipairs({ window.content:GetChildren() }) do
+                if f.trip then
+                    env.click(f.trip.back)
+                end
+            end
+            env.HH.Toggle(1)
+            assert(map:Open(1436))
+            local T = env.ns.Theme
+            T.Pick(theme == "classic" and "rideshare" or "classic")
+            local other
+            for _, f in ipairs({ _G.HitchhikerWindow.content:GetChildren() }) do
+                other = other or f.map
+            end
+            assert(other ~= map and other:IsVisible() and other.map == 1436, "the same zone in the other look")
+            T.Pick(theme)
+            env.click(env.findText(window, "^Food$").parent)
+            assert(not map:IsVisible() and env.findText(window, "^Brought to you"), "food in the list")
+            press(env, window, "^Map view$")
+            return window
+        end,
+    })
+end
