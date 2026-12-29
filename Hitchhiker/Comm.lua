@@ -542,7 +542,7 @@ HH.Apply = apply
 function HH.Inject(key, m, dist, via)
     local text = P.Encode(m)
     local back = text and P.Decode(text)
-    HH.Log("in", via or "Wuber", key, text or "?", back and nil or "not understood")
+    HH.Log("in", via or "Wuber", key, text or "?", not back and "not understood" or nil)
     if back then
         apply(HH.state, R.Receive(HH.state, key, dist, back, now(), HH.Shunned))
     end
@@ -1107,7 +1107,8 @@ function HH.ListeningOn(key)
     return names[1] and table.concat(names, ", ") or nil, crowded
 end
 
---- Why the list of people from other services may still be empty, in words, or nil when there's nothing to say.
+--- Why the list of people from other services may still be empty, in words and in a few, or nil when there's nothing to
+-- say.
 function HH.ListenStatus()
     local waiting = {}
     for _, src in ipairs(E.SOURCES) do
@@ -1121,10 +1122,10 @@ function HH.ListenStatus()
     local who = table.concat(waiting, " and ")
     if crowded then
         return ("You're in %d chat channels and the game allows 20, so there's no room to listen for %s. Leave a few "
-            .. "to see their people here."):format(#channelNumbers(), who)
+            .. "to see their people here."):format(#channelNumbers(), who), "No free chat channel for " .. who
     end
     return ("Listening for %s. Their people announce themselves every five minutes or so, so this list fills up while "
-        .. "you wait."):format(who)
+        .. "you wait."):format(who), "Listening for " .. who .. "..."
 end
 
 local function checkJoin()
@@ -1315,7 +1316,7 @@ function handlers.CHAT_MSG_ADDON(prefix, text, dist, sender, _, _, _, channelNam
         end
         return
     end
-    HH.Log("in", dist, who or "?", text or "?", m and nil or "not understood")
+    HH.Log("in", dist, who or "?", text or "?", not m and "not understood" or nil)
     if not (m and who) or (dist == "GUILD" and not P.BROADCAST[m.kind]) then
         return
     end

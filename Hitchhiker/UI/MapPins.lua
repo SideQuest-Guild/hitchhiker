@@ -5,7 +5,8 @@
 --
 --   World map    on every map from a zone to all of Azeroth; places too close to tell apart share a marker. Hover one
 --                for everyone there, click it for a card to book from. A round button in the map's top left corner,
---                under the game's and other addons', turns the markers on and off.
+--                under the game's and other addons', turns the markers on and off, and says so beside it while there
+--                are none because another service hasn't been heard yet.
 --   Flight map   the same behind the flight points themselves, so you can weigh a summon against the flight. The card
 --                stands beside the map, for the flight point you last pointed at, or before that the one where the
 --                summon saves you most.
@@ -384,6 +385,13 @@ local worldPins = {}
 local worldCard
 local toggle -- the round button in the map's corner
 
+-- The few words beside the button (nil: none).
+local function say(text)
+    toggle.note:SetText(text or "")
+    toggle.note:SetShown(text ~= nil)
+    toggle.noteBack:SetShown(text ~= nil)
+end
+
 local function alone(to)
     local seconds = HH.Estimate(nil, to)
     return seconds and "On your own: " .. HH.Duration(seconds) .. "." or "No way there on your own."
@@ -480,7 +488,7 @@ local function updateWorld()
     if not (world and WorldMapFrame:IsShown()) then
         return
     end
-    local shown, places = {}, {}
+    local shown, places, waiting = {}, {}, nil
     local mapID = WorldMapFrame:GetMapID()
     local info = mapID and C_Map.GetMapInfo(mapID)
     if HH.db.settings.worldOffers and info and MAPS[info.mapType] then
@@ -504,7 +512,11 @@ local function updateWorld()
             showPin(f, at.stop)
         end
         settle(shown)
+        if not shown[1] then
+            waiting = select(2, HH.ListenStatus())
+        end
     end
+    say(waiting)
     for i = #shown + 1, #worldPins do
         worldPins[i]:Hide()
     end
@@ -569,6 +581,10 @@ local function toggleTip(self)
     GameTooltip:AddLine("Hitchhiker")
     GameTooltip:AddLine(HH.db.settings.worldOffers and "Click to hide who can take you where."
         or "Click to show who can take you where.", 1, 1, 1, true)
+    local waiting = HH.db.settings.worldOffers and HH.ListenStatus()
+    if waiting then
+        GameTooltip:AddLine(waiting, 1, 0.82, 0, true)
+    end
     GameTooltip:AddLine("Right-click to open Hitchhiker.", 0.7, 0.7, 0.7)
     GameTooltip:Show()
 end
@@ -592,6 +608,12 @@ local function createToggle()
     border:SetSize(54, 54)
     border:SetPoint("TOPLEFT")
     toggle:SetHighlightTexture("Interface\\Minimap\\UI-Minimap-ZoomButton-Highlight", "ADD")
+    toggle.note = toggle:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
+    toggle.note:SetPoint("LEFT", toggle, "RIGHT", 8, 0)
+    toggle.noteBack = toggle:CreateTexture(nil, "BACKGROUND")
+    toggle.noteBack:SetColorTexture(0, 0, 0, 0.7)
+    toggle.noteBack:SetPoint("TOPLEFT", toggle.note, -6, 5)
+    toggle.noteBack:SetPoint("BOTTOMRIGHT", toggle.note, 6, -5)
     toggle:SetScript("OnClick", function(self, button)
         if button == "RightButton" then
             HH.Toggle(1)

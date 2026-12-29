@@ -2246,6 +2246,7 @@ test("Wuber's Warlocks are heard on its channel, and nothing is ever sent there"
     advance(80) -- a name that wouldn't let us in is tried again after a minute
     eq(HH.ListeningOn("Wuber"), "WuberLiftA, WuberRideA", "both names, from login, though you're in 13 already")
     assert(HH.ListenStatus():find("Listening for Wuber", 1, true), HH.ListenStatus())
+    eq(select(2, HH.ListenStatus()), "Listening for Wuber...", "in short, for the map")
     local function hear(who, fields)
         HH.CommHandlers.CHAT_MSG_ADDON("WUBER", table.concat(fields, "~"), "CHANNEL", who, "", 0, 8, "WuberLiftA")
     end
@@ -2317,6 +2318,7 @@ test("Wuber's Warlocks are heard on its channel, and nothing is ever sent there"
     HH.AskDuty()
     eq(HH.ListeningOn("Wuber"), nil)
     assert(HH.ListenStatus():find("the game allows 20", 1, true), HH.ListenStatus())
+    eq(select(2, HH.ListenStatus()), "No free chat channel for Wuber", "in short, for the map")
     channelIndexes = {}
     playerAt = nil
 end)

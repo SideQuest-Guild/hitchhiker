@@ -58,7 +58,9 @@ of Azeroth: violet for a summon, blue for a Mage's portal, both colours where th
 tag. Places too close together share one. Point at a marker for everybody there; click it for a card that books it:
 **Request**, **Book on Wuber** or **Whisper**, whichever way that seller takes it, with the others listed under it to
 pick instead. Right-click opens the Ride tab. The round Hitchhiker button in the map's top left corner turns the
-markers off and on. **Moving route and portal** on the Settings tab also stops them from turning.
+markers off and on. **Moving route and portal** on the Settings tab also stops them from turning. Just logged in and the
+map is empty? "Listening for Wuber..." beside that button means nobody there has been heard yet: they announce
+themselves every five minutes or so. With **OpenMap** the markers are on its map.
 
 On a **flight master's map** the same portals glow behind the flight points, and the same card stands beside the map:
 "Under a minute. Flying: 4 min." It starts with the one that saves you most, and follows the flight point you point at.
