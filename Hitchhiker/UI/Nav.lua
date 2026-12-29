@@ -207,6 +207,7 @@ end
 ---------------------------------------------------------------------------
 
 local child -- WorldMapFrame.ScrollContainer.Child, found once Blizzard_WorldMap has loaded
+local layer -- our frame on it, for the markers and lines
 local markerPool, linePool = {}, {}
 local usedMarkers, usedLines = 0, 0
 local previewReq -- a request shown by HH.ShowOnMap, until a ride starts or the map closes
@@ -224,15 +225,47 @@ local function getChild()
     return child
 end
 
+-- OpenMap's functions while the world map shows its stitched picture, else nil.
+local function openMap()
+    local api = _G.OpenMapAPI
+    return api and api.IsStitched and api.IsStitched() and api or nil
+end
+
+local OVER_ART = 20 -- levels from OpenMap's picture to ours: its own icons and Questie's are in between
+
+--- Keeps `frame`, on the world map's canvas, `over` levels above the map, with what's on it one higher. OpenMap's
+-- picture covers the canvas up to a level of its own, and anything under that can't be seen.
+function HH.RaiseOnMap(frame, over)
+    local canvas, api = getChild(), openMap()
+    local base = canvas:GetFrameLevel()
+    local art = api and api.ArtTopLevel and api.ArtTopLevel()
+    if art then
+        base = math.max(base, art + OVER_ART)
+    end
+    if frame:GetFrameLevel() ~= base + over then
+        frame:SetFrameLevel(base + over)
+        for _, f in ipairs({ frame:GetChildren() }) do
+            f:SetFrameLevel(base + over + 1)
+        end
+    end
+end
+
+local function getLayer()
+    if not layer then
+        layer = CreateFrame("Frame", nil, getChild())
+        layer:SetAllPoints()
+    end
+    return layer
+end
+
 local function setMarkerKind(m, kind, color)
     m.icon:SetTexture(MARKER_TEXTURE[kind] or kind)
     m.icon:SetVertexColor(color[1], color[2], color[3])
 end
 
 local function createMarker()
-    local m = CreateFrame("Frame", nil, getChild())
+    local m = CreateFrame("Frame", nil, getLayer())
     m:SetSize(20, 20)
-    m:SetFrameLevel(getChild():GetFrameLevel() + 2)
     m.icon = m:CreateTexture(nil, "ARTWORK")
     m.icon:SetAllPoints(m)
     m:EnableMouse(true)
@@ -259,7 +292,7 @@ local function acquireMarker()
 end
 
 local function createLine()
-    local l = getChild():CreateLine(nil, "ARTWORK")
+    local l = getLayer():CreateLine(nil, "ARTWORK")
     l:SetTexture("Interface\\Buttons\\WHITE8X8")
     l:SetThickness(3)
     return l
@@ -307,6 +340,24 @@ end
 
 HH.OnMap = toMap
 
+--- `place` on the world map's canvas while it shows `mapID`. The same as HH.OnMap, but OpenMap's picture goes on past
+-- the edges of the map underneath, so there x and y can be under 0 or over 1.
+local function onWorldMap(place, mapID)
+    local api = place and place.map and openMap()
+    if api and api.WorldFromMap and api.MapFromWorld then
+        local u, v = api.WorldFromMap(place.map, place.x, place.y)
+        if u then
+            local x, y = api.MapFromWorld(mapID, u, v)
+            if x then
+                return x, y
+            end
+        end
+    end
+    return toMap(place, mapID)
+end
+
+HH.OnWorldMap = onWorldMap
+
 --- The active rides to draw: yours as driver or rider, and in developer mode the test driver's.
 local function activeRides()
     local out = {}
@@ -337,6 +388,7 @@ overlayRedraw = function()
         releasePool()
         return
     end
+    HH.RaiseOnMap(getLayer(), 1)
     usedMarkers, usedLines = 0, 0
     local accent = W.Theme().accent or { 1, 0.82, 0 }
 
@@ -345,7 +397,7 @@ overlayRedraw = function()
     end
 
     local function marker(place, kind, extra)
-        local x, y = toMap(place, mapID)
+        local x, y = onWorldMap(place, mapID)
         if not x then
             return
         end
@@ -358,8 +410,8 @@ overlayRedraw = function()
 
     local function route(a, b)
         a, b = a or HH.Here(), b or HH.Here()
-        local ax, ay = toMap(a, mapID)
-        local bx, by = toMap(b, mapID)
+        local ax, ay = onWorldMap(a, mapID)
+        local bx, by = onWorldMap(b, mapID)
         if not (ax and bx) then
             return
         end
@@ -415,7 +467,10 @@ local function setupMap()
     end
     mapHooked = true
     hooksecurefunc(WorldMapFrame, "OnMapChanged", overlayRedraw)
-    WorldMapFrame:HookScript("OnShow", overlayRedraw)
+    WorldMapFrame:HookScript("OnShow", function()
+        overlayRedraw()
+        C_Timer.After(0, overlayRedraw) -- again once OpenMap has put its picture up
+    end)
     WorldMapFrame:HookScript("OnHide", function()
         previewReq = nil
     end)

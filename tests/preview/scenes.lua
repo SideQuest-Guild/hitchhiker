@@ -338,6 +338,58 @@ for _, theme in ipairs(THEMES) do
         end,
         pad = 8,
     })
+    -- Just logged in: nobody's been heard yet, and the map says why it's empty until someone is.
+    scene(theme .. "-map-listening", {
+        theme = theme,
+        setup = function(env)
+            env.HH.db.settings.theme = theme
+            env.setPlayer({ map = 1453, x = 0.42, y = 0.58, subZone = "Trade District" })
+            local map, button = env.map(947), _G.HitchhikerMapButton
+            assert(button.note:IsShown() and button.note:GetText() == "Listening for Wuber...", "says why")
+            env.click(button, "LeftButton")
+            assert(not button.note:IsShown(), "nothing to say while the markers are off")
+            env.click(button, "LeftButton")
+            env.fire("CHAT_MSG_ADDON", "WUBER", "D~1~Light's Hope Chapel~1423~810~590~40000~~open~3~4~A~2.9.31", "CHANNEL",
+                "Grimmlockk-Soulwrench", "", 0, 8, "WuberLiftA")
+            assert(#markers(env) == 1 and not button.note:IsShown(), "gone with the first marker")
+            env.fire("CHAT_MSG_ADDON", "WUBER", "X~1", "CHANNEL", "Grimmlockk-Soulwrench", "", 0, 8, "WuberLiftA")
+            assert(#markers(env) == 0 and button.note:IsShown(), "back when they leave")
+            return map
+        end,
+        pad = 8,
+    })
+    -- OpenMap's picture covers the canvas up to level 300, and shows Azeroth past the map underneath (a zone).
+    scene(theme .. "-map-openmap", {
+        theme = theme,
+        setup = function(env)
+            base(env, theme)
+            _G.OpenMapAPI = {
+                IsStitched = function() return true end,
+                ArtTopLevel = function() return 300 end,
+                WorldFromMap = function(mapID, x, y)
+                    return select(2, C_Map.GetMapPosFromWorldPos(select(1, C_Map.GetWorldPosFromMapPos(mapID,
+                        CreateVector2D(x, y))), select(2, C_Map.GetWorldPosFromMapPos(mapID, CreateVector2D(x, y))),
+                        947)):GetXY()
+                end,
+                MapFromWorld = function(_, u, v) return u * 1.7 - 0.5, v * 1.7 - 0.5 end,
+            }
+            local map = env.map(1429)
+            local pins, past = markers(env), 0
+            for _, pin in ipairs(pins) do
+                assert(pin:GetFrameLevel() > 300 and pin:GetParent():GetFrameLevel() > 300, "over the picture")
+                past = past + ((pin.at.x < 0 or pin.at.x > 800 or pin.at.y > 0 or pin.at.y < -533) and 1 or 0)
+            end
+            assert(#pins > 0 and past > 0, "places past the map underneath")
+            env.click(pins[1])
+            WorldMapFrame:OnMapChanged()
+            assert(_G.HitchhikerMapCard:IsShown(), "the card stays when the map underneath changes")
+            env.HH.ShowOnMap({ from = { map = 1429, x = 0.4, y = 0.6, text = "Goldshire" },
+                to = { map = 1453, x = 0.5, y = 0.5, text = "Stormwind" } })
+            _G.OpenMapAPI = nil
+            return map
+        end,
+        pad = 8,
+    })
     scene(theme .. "-flight-map", {
         theme = theme,
         taxi = true,

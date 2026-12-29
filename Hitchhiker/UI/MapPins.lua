@@ -497,8 +497,9 @@ local function updateWorld()
         -- The canvas grows as you zoom in; the markers keep their size on screen.
         local scale = UIParent:GetEffectiveScale() / canvas:GetEffectiveScale()
         world.scale = canvas:GetEffectiveScale()
+        HH.RaiseOnMap(world, 20)
         for _, stop in ipairs(E.Stops(HH.Here())) do
-            local x, y = HH.OnMap(stop.to, mapID)
+            local x, y = HH.OnWorldMap(stop.to, mapID)
             if x then
                 gather(places, stop, x * w / scale, -y * h / scale)
             end
@@ -638,10 +639,10 @@ local function setupWorld()
     local canvas = WorldMapFrame.ScrollContainer.Child
     world = CreateFrame("Frame", nil, canvas)
     world:SetAllPoints()
-    world:SetFrameLevel(canvas:GetFrameLevel() + 20)
     createToggle()
     hooksecurefunc(WorldMapFrame, "OnMapChanged", function()
-        if worldCard then
+        -- OpenMap changes the map underneath as you move about its picture: the card stays while its marker does.
+        if worldCard and not (_G.OpenMapAPI and _G.OpenMapAPI.IsStitched and _G.OpenMapAPI.IsStitched()) then
             worldCard:Hide()
         end
         updateWorld()
@@ -650,7 +651,10 @@ local function setupWorld()
         HH.AskDuty()
         updateWorld()
         placeToggle()
-        C_Timer.After(0, placeToggle) -- again once the others have put theirs
+        C_Timer.After(0, function() -- again once the others have put theirs, and OpenMap its picture
+            updateWorld()
+            placeToggle()
+        end)
     end
     WorldMapFrame:HookScript("OnShow", opened)
     WorldMapFrame:HookScript("OnHide", function()
