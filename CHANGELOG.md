@@ -1,5 +1,17 @@
 # Changelog
 
+## v0.4.0 (2026-12-29)
+
+### New
+
+- A short tour the first time you open Hitchhiker, and all three looks change right away without a reload
+- Map view on the Ride tab: see who can take you where on a map, and click it to say where you're going
+
+### Fixed
+
+- An empty world map says when it's still listening for Wuber's Warlocks, instead of showing nothing
+- Markers, prices and routes show on the world map with OpenMap installed, which used to cover them
+
 ## v0.3.0 (2026-12-25)
 
 ### New
